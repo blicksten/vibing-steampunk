@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/oisee/open-rfc-go/rfc"
 )
@@ -77,14 +80,42 @@ func readTable(ctx context.Context, call callFn, table, where string, fields []s
 		// whose line type is a STRING.
 		in["USE_ET_DATA_4_RETURN"] = "X"
 		r, err = call(ctx, "RFC_READ_TABLE", in)
+		if errors.Is(err, rfc.ErrUnknownParameter) {
+			// Older releases (SAP_BASIS 7.00, for one) have no ET_DATA: read
+			// the columns in slices that fit DATA and join them by key.
+			return readTableInSlices(ctx, call, table, where, fields, top)
+		}
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	var cols []string
+	return decodeRows(r), nil
+}
+
+// dataColumn is one column of an RFC_READ_TABLE answer: its name and, when the
+// answer gives them, its position and width in the data line (characters).
+type dataColumn struct {
+	name           string
+	offset, length int
+	positioned     bool
+}
+
+// decodeRows turns an RFC_READ_TABLE answer into column->value maps. Each
+// column is cut at the OFFSET and LENGTH the FIELDS table gives it, so a value
+// that contains the delimiter stays whole. A line is split at the delimiter
+// instead when FIELDS has no positions, or when the line does not carry the
+// delimiter where the positions say it should.
+func decodeRows(r exports) []map[string]string {
+	var cols []dataColumn
 	for _, fr := range r.Table("FIELDS") {
-		cols = append(cols, strings.TrimSpace(fmt.Sprint(fr["FIELDNAME"])))
+		c := dataColumn{name: strings.TrimSpace(fmt.Sprint(fr["FIELDNAME"]))}
+		off, oerr := strconv.Atoi(strings.TrimSpace(fmt.Sprint(fr["OFFSET"])))
+		length, lerr := strconv.Atoi(strings.TrimSpace(fmt.Sprint(fr["LENGTH"])))
+		if oerr == nil && lerr == nil && off >= 0 && length >= 0 {
+			c.offset, c.length, c.positioned = off, length, true
+		}
+		cols = append(cols, c)
 	}
 	// ET_DATA is filled instead of DATA when the fallback kicked in.
 	rows, field := r.Table("DATA"), "WA"
@@ -93,18 +124,52 @@ func readTable(ctx context.Context, call callFn, table, where string, fields []s
 			rows, field = et, "LINE"
 		}
 	}
-	var out []map[string]string
+	out := make([]map[string]string, 0, len(rows))
 	for _, dr := range rows {
-		parts := strings.Split(fmt.Sprint(dr[field]), "|")
-		row := map[string]string{}
-		for i, col := range cols {
-			if i < len(parts) {
-				row[col] = strings.TrimRight(parts[i], " ")
-			}
+		line := fmt.Sprint(dr[field])
+		row, ok := cutAtPositions(line, cols)
+		if !ok {
+			row = splitAtDelimiter(line, cols)
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	return out
+}
+
+// cutAtPositions cuts a data line at the columns' positions. It refuses (false)
+// when a column has no position or the delimiter is not where it should be.
+func cutAtPositions(line string, cols []dataColumn) (map[string]string, bool) {
+	runes := []rune(line)
+	row := make(map[string]string, len(cols))
+	for i, c := range cols {
+		if !c.positioned {
+			return nil, false
+		}
+		if i > 0 && (c.offset == 0 || (c.offset-1 < len(runes) && runes[c.offset-1] != '|')) {
+			return nil, false
+		}
+		start, end := c.offset, c.offset+c.length
+		if start > len(runes) {
+			start = len(runes)
+		}
+		if end > len(runes) {
+			end = len(runes)
+		}
+		row[c.name] = strings.TrimRight(string(runes[start:end]), " ")
+	}
+	return row, true
+}
+
+// splitAtDelimiter splits a data line at every delimiter.
+func splitAtDelimiter(line string, cols []dataColumn) map[string]string {
+	parts := strings.Split(line, "|")
+	row := make(map[string]string, len(cols))
+	for i, c := range cols {
+		if i < len(parts) {
+			row[c.name] = strings.TrimRight(parts[i], " ")
+		}
+	}
+	return row
 }
 
 // splitWhereClause breaks a WHERE clause into OPTIONS rows of at most 72
@@ -122,19 +187,24 @@ func splitWhereClause(where string) ([]string, error) {
 	if where == "" {
 		return nil, nil
 	}
-	if len(where) <= optionsLineLen {
+	if utf8.RuneCountInString(where) <= optionsLineLen {
 		return []string{where}, nil
+	}
+	tokens, err := whereTokens(where)
+	if err != nil {
+		return nil, err
 	}
 	var lines []string
 	var cur string
-	for _, tok := range strings.Fields(where) {
-		if len(tok) > optionsLineLen {
+	for _, tok := range tokens {
+		n := utf8.RuneCountInString(tok)
+		if n > optionsLineLen {
 			return nil, fmt.Errorf("WHERE clause cannot be split: token %q is longer than the %d-character OPTIONS line", tok, optionsLineLen)
 		}
 		switch {
 		case cur == "":
 			cur = tok
-		case len(cur)+1+len(tok) <= optionsLineLen:
+		case utf8.RuneCountInString(cur)+1+n <= optionsLineLen:
 			cur += " " + tok
 		default:
 			lines = append(lines, cur)
@@ -145,4 +215,46 @@ func splitWhereClause(where string) ([]string, error) {
 		lines = append(lines, cur)
 	}
 	return lines, nil
+}
+
+// whereTokens splits a WHERE clause at whitespace outside quoted literals. A
+// literal in single quotes (a doubled quote stands for one quote inside it) is
+// one token with its blanks kept, so 'A  B' still matches "A  B".
+func whereTokens(where string) ([]string, error) {
+	var tokens []string
+	var cur strings.Builder
+	runes := []rune(where)
+	inLiteral := false
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case inLiteral:
+			cur.WriteRune(r)
+			if r == '\'' {
+				if i+1 < len(runes) && runes[i+1] == '\'' {
+					cur.WriteRune('\'')
+					i++
+				} else {
+					inLiteral = false
+				}
+			}
+		case r == '\'':
+			inLiteral = true
+			cur.WriteRune(r)
+		case unicode.IsSpace(r):
+			if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if inLiteral {
+		return nil, fmt.Errorf("WHERE clause has an unterminated literal")
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens, nil
 }
