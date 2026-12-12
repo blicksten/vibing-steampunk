@@ -2,10 +2,14 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/oisee/vibing-steampunk/pkg/adt"
 )
 
 // identityRefusal holds a tool call to the identity pin before it runs.
@@ -23,17 +27,40 @@ func (s *Server) identityRefusal(ctx context.Context, req mcp.CallToolRequest) *
 	if pin, _, _ := s.adtClient.IdentityStatus(); pin == nil {
 		return nil
 	}
+	rfcAction := false
 	if req.Params.Name == "SAP" {
 		action, _ := req.GetArguments()["action"].(string)
 		switch strings.ToLower(strings.TrimSpace(action)) {
 		case "", "info", "help":
 			return nil
+		case "rfc":
+			rfcAction = true
 		}
 	}
 	if err := s.adtClient.VerifyIdentity(ctx); err != nil {
+		if rfcAction && rfcChecksPinItself(err) {
+			return nil
+		}
 		return newToolResultError(err.Error())
 	}
 	return nil
+}
+
+// rfcChecksPinItself says an RFC call may go ahead although the ADT preflight
+// failed: the RFC route holds the pin on its own connection (the configured
+// user and client before dialling, RFC_SYSTEM_INFO after logon), so a system
+// without ADT (SAP_BASIS 7.00, an ICF node that is off) keeps working over
+// RFC. Not when ADT found another system, and not when SAP refused the
+// password: the same password over RFC would count another failed logon.
+func rfcChecksPinItself(err error) bool {
+	if adt.IsIdentityMismatch(err) {
+		return false
+	}
+	var apiErr *adt.APIError
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
+		return false
+	}
+	return true
 }
 
 // identityLine is the info card's line about the pin, or "" without one.

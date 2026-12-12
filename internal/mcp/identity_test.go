@@ -95,6 +95,73 @@ func TestToolCallsAreRefusedWhenThePinDoesNotMatch(t *testing.T) {
 	}
 }
 
+// statusFake answers every request with one HTTP status, as a system without
+// ADT (403 from an ICF node that does not exist) or with a wrong password (401).
+func statusFake(t *testing.T, status int) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(status)
+		fmt.Fprint(w, "<html><h1>Service cannot be reached</h1></html>")
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
+}
+
+func rfcCall(t *testing.T, s *Server, params string) *mcp.CallToolResult {
+	t.Helper()
+	raw := s.mcpServer.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call",
+		"params":{"name":"SAP","arguments":{"action":"rfc","params":`+params+`}}}`))
+	resp, ok := raw.(mcp.JSONRPCResponse)
+	if !ok {
+		t.Fatalf("got %T", raw)
+	}
+	result, _ := resp.Result.(*mcp.CallToolResult)
+	if result == nil {
+		t.Fatalf("got result %T", resp.Result)
+	}
+	return result
+}
+
+// On a system without ADT the preflight cannot ask who is there, but the RFC
+// route holds the pin on its own connection, so an RFC call is not refused by
+// the failed ADT preflight. (Here it then fails to reach a gateway, which is
+// the point: it got past the preflight.)
+func TestRFCGoesAheadWhenADTIsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	sap, seen := statusFake(t, http.StatusForbidden)
+	result := rfcCall(t, pinnedServer(t, sap.URL, "A4H.001/DEVELOPER"), `{"op":"ping"}`)
+	if text := resultText(result); strings.Contains(text, "preflight failed") {
+		t.Fatalf("the RFC call was stopped by the ADT preflight:\n%s", text)
+	}
+	if got := seen(); len(got) != 1 {
+		t.Errorf("only the ADT preflight may reach the HTTP side; it saw %v", got)
+	}
+}
+
+// When SAP refused the password over ADT, RFC is not tried with the same one:
+// that would be a second failed logon toward the account lock.
+func TestRFCIsRefusedWhenADTRefusedThePassword(t *testing.T) {
+	sap, seen := statusFake(t, http.StatusUnauthorized)
+	result := rfcCall(t, pinnedServer(t, sap.URL, "A4H.001/DEVELOPER"), `{"op":"ping"}`)
+	if !result.IsError || !strings.Contains(resultText(result), "401") {
+		t.Fatalf("the RFC call was not refused after the 401:\n%s", resultText(result))
+	}
+	if got := seen(); len(got) != 1 {
+		t.Errorf("the 401 must be the only logon attempt; saw %v", got)
+	}
+}
+
 // The debug session opens its own ADT connection; it carries the server's pin.
 func TestDebugSessionTransportCarriesThePin(t *testing.T) {
 	sap, seen := identityFake(t, "B4H", "001", "DEVELOPER")
