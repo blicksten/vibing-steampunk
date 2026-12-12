@@ -62,6 +62,10 @@ var helperObjects = map[string]struct{ object, name string }{
 	"abapgit":  {"CLAS", "ZCL_ABAPGIT_OBJECTS"},
 }
 
+// authCheckFunction simulates the S_RFC check for one function module without
+// calling it. Not every release has it.
+const authCheckFunction = "RFC_SIMULATE_AUTH_CHECK"
+
 // probedFunctions are checked for existence and for this user's authorization.
 // They are the modules vsp itself relies on, so a red line here explains a
 // failure that would otherwise look like a bug.
@@ -132,15 +136,19 @@ func RunProbe(ctx context.Context, c *rfc.Client, dest Params) (*Probe, error) {
 	p.Timings["helpers"] = took(start)
 
 	start = time.Now()
-	present, err := rfcEnabled(ctx, c, probedFunctions)
+	present, err := rfcEnabled(ctx, c, append([]string{authCheckFunction}, probedFunctions...))
 	if err != nil {
 		p.Warnings = append(p.Warnings, "function inventory unavailable: "+err.Error())
+	} else if !present[authCheckFunction] {
+		// Not every release has it; it was missing on a SAP_BASIS 7.00 and a
+		// 7.50 system.
+		p.Warnings = append(p.Warnings, "authorizations not checked: "+authCheckFunction+" is not available on this system")
 	}
 	for _, fn := range probedFunctions {
-		if !present[fn] {
-			continue // absent or not remote-enabled: nothing to authorize
+		if !present[authCheckFunction] || !present[fn] {
+			continue // no way to check, or absent or not remote-enabled: nothing to authorize
 		}
-		res, err := c.Call(ctx, "RFC_SIMULATE_AUTH_CHECK", rfc.Params{"IV_FM": fn, "IV_USER": dest.User})
+		res, err := c.Call(ctx, authCheckFunction, rfc.Params{"IV_FM": fn, "IV_USER": dest.User})
 		if err != nil {
 			p.Warnings = append(p.Warnings, "authorization check for "+fn+": "+err.Error())
 			continue
