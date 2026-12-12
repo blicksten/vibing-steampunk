@@ -279,6 +279,9 @@ WebSocket path cannot do — APC forbids SUBMIT — and it needs no helper on th
 					run.Spool = spool
 				}
 			}
+			if wantDelete, _ := cmd.Flags().GetBool("delete"); wantDelete {
+				saprfc.DeleteIfEnded(ctx, c, run)
+			}
 			return emitRFC(run)
 		})
 	},
@@ -396,6 +399,33 @@ var rfcSearchCmd = &cobra.Command{
 				return err
 			}
 			return emitRFC(rows)
+		})
+	},
+}
+
+var rfcSourceCmd = &cobra.Command{
+	Use:   "source <TYPE> <NAME> [METHOD|SECTION]",
+	Short: "Read source code over RFC, without ADT",
+	Long: `Read the source of a repository object through function modules that only
+read, so it works on releases without ADT (SAP_BASIS 7.00 and later).
+
+  vsp rfc source PROG ZREPORT
+  vsp rfc source FUNC Z_MY_FM
+  vsp rfc source METH ZCL_MY RUN
+  vsp rfc source CLAS ZCL_MY CI      (section: CU public, CO protected, CI private, CCDEF, CCIMP, CCMAC, CCAU, CP)
+  vsp rfc source INTF ZIF_MY`,
+	Args: cobra.RangeArgs(2, 3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		sub := ""
+		if len(args) == 3 {
+			sub = args[2]
+		}
+		return withRFC(cmd, func(ctx context.Context, c *rfc.Client) error {
+			src, err := saprfc.ReadSource(ctx, c, args[0], args[1], sub)
+			if err != nil {
+				return err
+			}
+			return emitRFC(src)
 		})
 	},
 }
@@ -625,6 +655,7 @@ func init() {
 	rfcRunCmd.Flags().String("variant", "", "Run with this saved variant; -p values override it")
 	rfcRunCmd.Flags().Int("wait", 0, "Seconds to wait for the job to finish (0 = do not wait)")
 	rfcRunCmd.Flags().Bool("spool", false, "Fetch the spool list once the job has finished")
+	rfcRunCmd.Flags().Bool("delete", false, "Delete the job once it has ended and its output was read")
 	rfcSpoolCmd.Flags().Int("step", 1, "Job step number")
 	rfcDebuggeesCmd.Flags().String("user", "", "Only this user's debuggees (default: everyone)")
 	rfcDebuggeesCmd.Flags().Bool("json", false, "Emit JSON instead of one line per debuggee")
@@ -632,7 +663,7 @@ func init() {
 	rfcWatchCmd.Flags().String("user", "", "Only this user's debuggees (default: everyone)")
 	rfcWatchCmd.Flags().Int("interval", 2, "Seconds between polls")
 	rfcWatchCmd.Flags().Int("for", 0, "Stop after this many seconds (0 = until interrupted)")
-	rfcCmd.AddCommand(rfcInfoCmd, rfcPingCmd, rfcProbeCmd, rfcADTCmd, rfcExportCmd, rfcRunCmd, rfcSpoolCmd, rfcDescribeCmd, rfcCallCmd, rfcSearchCmd, rfcReadTableCmd,
+	rfcCmd.AddCommand(rfcInfoCmd, rfcPingCmd, rfcProbeCmd, rfcADTCmd, rfcExportCmd, rfcRunCmd, rfcSpoolCmd, rfcDescribeCmd, rfcCallCmd, rfcSearchCmd, rfcReadTableCmd, rfcSourceCmd,
 		rfcDebuggeesCmd, rfcBreakpointsCmd, rfcWatchCmd)
 	rootCmd.AddCommand(rfcCmd)
 }

@@ -39,6 +39,25 @@ type JobRun struct {
 	Started bool `json:"started"`
 	// SpoolTruncated says Spool holds only the first part of the list.
 	SpoolTruncated bool `json:"spool_truncated,omitempty"`
+	// Deleted says the job was removed after its output was read, on request.
+	Deleted bool `json:"deleted,omitempty"`
+	// DeleteError says why a requested delete did not happen.
+	DeleteError string `json:"delete_error,omitempty"`
+}
+
+// DeleteIfEnded removes a job that has finished or was cancelled, once its
+// output has been read, and records the outcome on run. A job that is still
+// scheduled, released or running is left alone.
+func DeleteIfEnded(ctx context.Context, c *rfc.Client, run *JobRun) {
+	if run.Status != "F" && run.Status != "A" {
+		run.DeleteError = "not deleted: the job has not ended (status " + run.Status + ")"
+		return
+	}
+	if err := DeleteJob(ctx, c, run.JobName, run.JobCount); err != nil {
+		run.DeleteError = err.Error()
+		return
+	}
+	run.Deleted = true
 }
 
 // jobStatusText turns a TBTCO status letter into words.
