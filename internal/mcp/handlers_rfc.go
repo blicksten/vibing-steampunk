@@ -90,10 +90,22 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 			return nil, true, err
 		}
 	}
+	// "delete" removes the job from SM37 after its output was read: a delete,
+	// refused under --read-only and --disallowed-ops D before any connection.
+	if want, ok := getBoolParam(params, "delete"); ok && want && (op == "run" || op == "job") {
+		if err := s.adtClient.Safety().CheckOperation(adt.OpDelete, "RFCDeleteJob"); err != nil {
+			return nil, true, err
+		}
+	}
 	// A caller's WHERE clause goes to RFC_READ_TABLE as written: a free
 	// query on any table, so --block-free-sql refuses it as it refuses
 	// RunQuery. A read without one, and search's own TFDIR filter, stay.
 	switch op {
+	case "source":
+		// A wrong type or section is refused before the gateway is dialled.
+		if err := saprfc.ValidateSource(sourceKind(params), name, sourceSub(params)); err != nil {
+			return nil, true, err
+		}
 	case "read_table", "read-table", "table":
 		if strings.TrimSpace(getStringParam(params, "where")) != "" {
 			if err := s.adtClient.Safety().CheckOperation(adt.OpFreeSQL, "RFCReadTable"); err != nil {
@@ -212,6 +224,14 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 		}
 		readJobOutput(ctx, c, run, params)
 		return rfcResult(run)
+	case "source":
+		// Reads only, through a fixed set of reading function modules, so it
+		// stays available under --read-only where "call" does not.
+		src, err := saprfc.ReadSource(ctx, c, sourceKind(params), name, sourceSub(params))
+		if err != nil {
+			return nil, true, err
+		}
+		return rfcResult(src)
 	case "job":
 		count := strings.TrimSpace(getStringParam(params, "job_count"))
 		if name == "" || count == "" {
@@ -228,7 +248,7 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 		readJobOutput(ctx, c, run, params)
 		return rfcResult(run)
 	}
-	return nil, true, fmt.Errorf("unknown rfc op %q (info, ping, probe, describe, call, search, read_table, run, job)", op)
+	return nil, true, fmt.Errorf("unknown rfc op %q (info, ping, probe, describe, call, search, read_table, source, run, job)", op)
 }
 
 // rfcClientFor returns a client for this call and a release function. Calls
@@ -559,6 +579,9 @@ func readJobOutput(ctx context.Context, c *openrfc.Client, run *saprfc.JobRun, p
 			run.JobLog = []saprfc.JobLogEntry{{Type: "E", Text: "job log unavailable: " + err.Error()}}
 		}
 	}
+	if want, ok := getBoolParam(params, "delete"); ok && want {
+		saprfc.DeleteIfEnded(ctx, c, run)
+	}
 }
 
 // reportParams reads a report's selection values. Either an object -- a scalar
@@ -644,6 +667,19 @@ func scalar(v any) string {
 // rfcNameKey is the named parameter that may carry an op's object name when
 // the target leaves it out. Only the one the op takes: a job_name given to
 // "run" is not the report to run.
+// sourceKind is the object type of an op=source call; PROG when omitted.
+func sourceKind(params map[string]any) string {
+	if kind := getStringParam(params, "type"); kind != "" {
+		return kind
+	}
+	return "PROG"
+}
+
+// sourceSub is the method (METH) or section (CLAS) of an op=source call.
+func sourceSub(params map[string]any) string {
+	return firstNonEmptyStr(getStringParam(params, "method"), getStringParam(params, "section"))
+}
+
 func rfcNameKey(op string) string {
 	switch op {
 	case "run":
@@ -656,6 +692,8 @@ func rfcNameKey(op string) string {
 		return "pattern"
 	case "describe", "call":
 		return "function"
+	case "source":
+		return "name"
 	}
 	return ""
 }

@@ -455,6 +455,8 @@ var readOnlyClasses = map[string]surfaceClass{
 	"SAP rfc op=read_table where": clsRead,    // free SQL; --block-free-sql governs it (#283)
 	"SAP rfc op=run":              clsExecute, // schedules the report as an XBP background job (#261)
 	"SAP rfc op=job":              clsRead,    // TBTCO status, job log, spool list of an existing job (#261)
+	"SAP rfc op=job delete":       clsMutate,  // also removes the ended job from SM37
+	"SAP rfc op=source":           clsRead,    // RPY_PROGRAM_READ, RPY_FUNCTIONMODULE_READ_NEW, SIW_RFC_READ_METHOD_SOURCE
 
 	// --- SAP(): i18n, revisions ---
 	"SAP i18n op=texts":               clsRead,
@@ -724,6 +726,8 @@ func actionCases() []actionCase {
 		rfc("op=read_table where", "T000", "op", "read_table", "top", 1.0, "where", "MANDT = '001'"),
 		rfc("op=run", "ZDEMO_REPORT", "op", "run", "wait", 0.0),
 		rfc("op=job", "VSP_ZDEMO_REPORT", "op", "job", "job_count", "12345678"),
+		rfc("op=job delete", "VSP_ZDEMO_REPORT", "op", "job", "job_count", "12345678", "delete", true),
+		rfc("op=source", "ZDEMO_REPORT", "op", "source", "type", "PROG"),
 
 		{Name: "SAP history", Action: "history", Target: "PROG ZDEMO_REPORT", Exact: true},
 	}
