@@ -43,14 +43,22 @@ type JobRun struct {
 	Deleted bool `json:"deleted,omitempty"`
 	// DeleteError says why a requested delete did not happen.
 	DeleteError string `json:"delete_error,omitempty"`
+	// OutputUnread is set by a caller when a requested spool or job log read
+	// failed. Such a job is kept, so its output can still be read later.
+	OutputUnread bool `json:"-"`
 }
 
 // DeleteIfEnded removes a job that has finished or was cancelled, once its
 // output has been read, and records the outcome on run. A job that is still
-// scheduled, released or running is left alone.
+// scheduled, released or running is left alone, and so is one whose requested
+// output could not be read.
 func DeleteIfEnded(ctx context.Context, c *rfc.Client, run *JobRun) {
 	if run.Status != "F" && run.Status != "A" {
 		run.DeleteError = "not deleted: the job has not ended (status " + run.Status + ")"
+		return
+	}
+	if run.OutputUnread {
+		run.DeleteError = "not deleted: its output could not be read, so the job is kept for another try"
 		return
 	}
 	if err := DeleteJob(ctx, c, run.JobName, run.JobCount); err != nil {
