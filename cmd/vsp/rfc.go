@@ -271,20 +271,34 @@ WebSocket path cannot do — APC forbids SUBMIT — and it needs no helper on th
 			if err != nil {
 				return err
 			}
-			if wantSpool && run.Status == "F" {
-				spool, serr := saprfc.ReadSpool(ctx, c, run.JobName, run.JobCount)
-				if serr != nil {
-					fmt.Fprintln(os.Stderr, "spool unavailable:", serr)
-				} else {
-					run.Spool = spool
-				}
-			}
-			if wantDelete, _ := cmd.Flags().GetBool("delete"); wantDelete {
-				saprfc.DeleteIfEnded(ctx, c, run)
-			}
+			wantDelete, _ := cmd.Flags().GetBool("delete")
+			finishRun(ctx, c, run, wantSpool, wantDelete)
 			return emitRFC(run)
 		})
 	},
+}
+
+// The RFC calls behind finishRun, replaced in tests.
+var (
+	cliReadSpool     = saprfc.ReadSpool
+	cliDeleteIfEnded = saprfc.DeleteIfEnded
+)
+
+// finishRun reads the spool list of a finished job when asked to, and then
+// deletes the job when asked to. A spool read that fails keeps the job.
+func finishRun(ctx context.Context, c *rfc.Client, run *saprfc.JobRun, wantSpool, wantDelete bool) {
+	if wantSpool && run.Status == "F" {
+		spool, err := cliReadSpool(ctx, c, run.JobName, run.JobCount)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "spool unavailable:", err)
+			run.OutputUnread = true
+		} else {
+			run.Spool = spool
+		}
+	}
+	if wantDelete {
+		cliDeleteIfEnded(ctx, c, run)
+	}
 }
 
 var rfcSpoolCmd = &cobra.Command{
@@ -419,6 +433,9 @@ read, so it works on releases without ADT (SAP_BASIS 7.00 and later).
 		sub := ""
 		if len(args) == 3 {
 			sub = args[2]
+		}
+		if err := saprfc.ValidateSource(args[0], args[1], sub); err != nil {
+			return err
 		}
 		return withRFC(cmd, func(ctx context.Context, c *rfc.Client) error {
 			src, err := saprfc.ReadSource(ctx, c, args[0], args[1], sub)

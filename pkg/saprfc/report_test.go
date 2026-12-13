@@ -1,9 +1,34 @@
 package saprfc
 
 import (
+	"context"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+// A job is deleted only after its requested output was read: a failed spool
+// or job log read keeps it. Both refusals happen before SAP is called, so no
+// client is needed.
+func TestDeleteIfEnded_KeepsAJobItCannotDelete(t *testing.T) {
+	cases := []struct {
+		name string
+		run  JobRun
+		want string
+	}{
+		{"output unread", JobRun{Status: "F", OutputUnread: true}, "could not be read"},
+		{"cancelled, output unread", JobRun{Status: "A", OutputUnread: true}, "could not be read"},
+		{"still running", JobRun{Status: "R"}, "has not ended"},
+		{"running and unread", JobRun{Status: "R", OutputUnread: true}, "has not ended"},
+	}
+	for _, c := range cases {
+		run := c.run
+		DeleteIfEnded(context.Background(), nil, &run)
+		if run.Deleted || !strings.Contains(run.DeleteError, c.want) {
+			t.Errorf("%s: deleted %t, delete error %q, want it kept with %q", c.name, run.Deleted, run.DeleteError, c.want)
+		}
+	}
+}
 
 func TestAbapStep_CarriesTheVariantAndTheSelection(t *testing.T) {
 	step := abapStep("VSP_ZREPORT", "12345678", "ZREPORT", " default ", []ReportParam{
