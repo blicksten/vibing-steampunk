@@ -18,6 +18,7 @@ func TestDeleteIfEnded_KeepsAJobItCannotDelete(t *testing.T) {
 	}{
 		{"output unread", JobRun{Status: "F", OutputUnread: true}, "could not be read"},
 		{"cancelled, output unread", JobRun{Status: "A", OutputUnread: true}, "could not be read"},
+		{"spool truncated", JobRun{Status: "F", SpoolTruncated: true}, "spool was truncated"},
 		{"still running", JobRun{Status: "R"}, "has not ended"},
 		{"running and unread", JobRun{Status: "R", OutputUnread: true}, "has not ended"},
 	}
