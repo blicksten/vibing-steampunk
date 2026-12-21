@@ -192,11 +192,9 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 		if name == "" {
 			return nil, true, fmt.Errorf("read_table needs a table name in target")
 		}
-		var fields []string
-		if raw, ok := params["fields"].([]any); ok {
-			for _, f := range raw {
-				fields = append(fields, strings.ToUpper(fmt.Sprint(f)))
-			}
+		fields, err := rfcFieldList(params["fields"])
+		if err != nil {
+			return nil, true, err
 		}
 		rows, err := saprfc.ReadTable(ctx, c, strings.ToUpper(name), getStringParam(params, "where"), fields, intParam(params, "top", 0))
 		if err != nil {
@@ -554,6 +552,32 @@ func intParam(params map[string]any, key string, def int) int {
 		return int(v)
 	}
 	return def
+}
+
+// rfcFieldList reads the read_table "fields" parameter: a JSON list or a
+// comma-separated string. Names are trimmed and upper-cased; empty ones are
+// dropped. A missing parameter means all fields.
+func rfcFieldList(v any) ([]string, error) {
+	var items []string
+	switch raw := v.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		items = strings.Split(raw, ",")
+	case []any:
+		for _, f := range raw {
+			items = append(items, fmt.Sprint(f))
+		}
+	default:
+		return nil, fmt.Errorf(`fields must be a list ["A","B"] or a string "A,B", got %T`, v)
+	}
+	var fields []string
+	for _, f := range items {
+		if f = strings.ToUpper(strings.TrimSpace(f)); f != "" {
+			fields = append(fields, f)
+		}
+	}
+	return fields, nil
 }
 
 // maxReportWait caps how long a run waits for its job. A report that runs
