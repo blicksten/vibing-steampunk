@@ -249,6 +249,19 @@ WebSocket path cannot do — APC forbids SUBMIT — and it needs no helper on th
 		if err := rfcWriteGate(cmd, "RFCRunReport"); err != nil {
 			return err
 		}
+		// --delete removes the job from SM37: a delete, refused as the MCP
+		// server refuses it, before any logon to the gateway.
+		wantDelete, _ := cmd.Flags().GetBool("delete")
+		if wantDelete {
+			params, err := resolveSystemParams(cmd)
+			if err != nil {
+				return err
+			}
+			safety := cliSafety(params)
+			if err := safety.CheckOperation(adt.OpDelete, "RFCDeleteJob"); err != nil {
+				return err
+			}
+		}
 		raw, _ := cmd.Flags().GetStringArray("param")
 		var params []saprfc.ReportParam
 		for _, kv := range raw {
@@ -271,7 +284,6 @@ WebSocket path cannot do — APC forbids SUBMIT — and it needs no helper on th
 			if err != nil {
 				return err
 			}
-			wantDelete, _ := cmd.Flags().GetBool("delete")
 			finishRun(ctx, c, run, wantSpool, wantDelete)
 			return emitRFC(run)
 		})
@@ -672,7 +684,7 @@ func init() {
 	rfcRunCmd.Flags().String("variant", "", "Run with this saved variant; -p values override it")
 	rfcRunCmd.Flags().Int("wait", 0, "Seconds to wait for the job to finish (0 = do not wait)")
 	rfcRunCmd.Flags().Bool("spool", false, "Fetch the spool list once the job has finished")
-	rfcRunCmd.Flags().Bool("delete", false, "Delete the job once it has ended and its output was read")
+	rfcRunCmd.Flags().Bool("delete", false, "Delete the job once it has ended, unless its spool or log could not be read or the spool was truncated")
 	rfcSpoolCmd.Flags().Int("step", 1, "Job step number")
 	rfcDebuggeesCmd.Flags().String("user", "", "Only this user's debuggees (default: everyone)")
 	rfcDebuggeesCmd.Flags().Bool("json", false, "Emit JSON instead of one line per debuggee")

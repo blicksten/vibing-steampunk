@@ -177,6 +177,18 @@ func TestRFCCLI_OpsFilterWithoutWRefusesWrites(t *testing.T) {
 	}
 }
 
+// --delete removes the job from SM37: a filter that forbids D refuses rfc run
+// --delete before the gateway is dialled, even where W is allowed.
+func TestRFCCLI_DisallowedDeleteRefusesRunDelete(t *testing.T) {
+	dials := rfcCLITestEnv(t, false)
+	t.Setenv("SAP_DISALLOWED_OPS", "D")
+	if err := rfcRunCmd.Flags().Set("delete", "true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rfcRunCmd.Flags().Set("delete", "false") })
+	assertRefusedBeforeGateway(t, rfcWriteCommands()["run"], dials)
+}
+
 // A filter that keeps W leaves rfc call alone.
 func TestRFCCLI_OpsFilterWithWLetsCallThrough(t *testing.T) {
 	dials := rfcCLITestEnv(t, false)
