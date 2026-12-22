@@ -107,6 +107,7 @@ var readOnlyClasses = map[string]surfaceClass{
 	"tool GetPackage":               clsRead,
 	"tool GetPrettyPrinterSettings": clsRead,
 	"tool GetProgram":               clsRead,
+	"tool GetQuickFixProposals":     clsRead,
 	"tool GetRevisionSource":        clsRead,
 	"tool GetRevisions":             clsRead,
 	"tool GetSQLTraceState":         clsRead,
@@ -303,6 +304,7 @@ var readOnlyClasses = map[string]surfaceClass{
 	"SAP analyze type=syntax_check":                clsRead,
 	"SAP analyze type=execute_abap":                clsExecute,
 	"SAP analyze type=run_class":                   clsExecute,
+	"SAP analyze type=quickfix":                    clsRead,
 	// Creates a temporary program in $TMP and deletes it; never activates or
 	// runs. A content-only check of a program that does not exist would write
 	// nothing, but checks with fixed-point arithmetic off and so cannot see
@@ -647,7 +649,7 @@ func actionCases() []actionCase {
 		an("set_pretty_printer_settings", "SetPrettyPrinterSettings"), an("type_hierarchy", "GetTypeHierarchy"),
 		an("class_components", "GetClassComponents"), an("inactive_objects", "GetInactiveObjects"),
 		an("abap_help", "GetAbapHelp"), an("syntax_check", "SyntaxCheck"), an("execute_abap", "ExecuteABAP"),
-		an("run_class", "RunClass"),
+		an("run_class", "RunClass"), an("quickfix", "GetQuickFixProposals"),
 		{Name: "SAP analyze type=check_abap", Action: "analyze", Exact: true, Params: kv("type", "check_abap", "code", "DATA lv TYPE i.")},
 
 		// debug

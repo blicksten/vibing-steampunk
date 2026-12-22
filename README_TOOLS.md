@@ -211,13 +211,14 @@ Solves token limit problem for large files:
 
 ---
 
-## Code Intelligence Tools (7 tools)
+## Code Intelligence Tools (8 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
 | `FindDefinition` | Navigate to symbol definition | Focused |
 | `FindReferences` | Find all references to symbol | Focused |
 | `CodeCompletion` | Get code completion suggestions | Expert |
+| `GetQuickFixProposals` | Get quick fix proposals at a source position | Expert |
 | `PrettyPrint` | Format ABAP source code | Expert |
 | `GetPrettyPrinterSettings` | Get formatter settings | Expert |
 | `SetPrettyPrinterSettings` | Update formatter settings | Expert |

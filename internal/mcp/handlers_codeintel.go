@@ -26,6 +26,8 @@ func (s *Server) routeCodeIntelAction(ctx context.Context, action, objectType, o
 		return s.callHandler(ctx, s.handleFindReferences, params)
 	case "completion":
 		return s.callHandler(ctx, s.handleCodeCompletion, params)
+	case "quickfix":
+		return s.callHandler(ctx, s.handleGetQuickFixProposals, params)
 	case "pretty_print":
 		return s.callHandler(ctx, s.handlePrettyPrint, params)
 	case "get_pretty_printer_settings":
@@ -192,6 +194,26 @@ func (s *Server) handleCodeCompletion(ctx context.Context, request mcp.CallToolR
 	}
 
 	output, _ := json.MarshalIndent(proposals, "", "  ")
+	return mcp.NewToolResultText(string(output)), nil
+}
+
+func (s *Server) handleGetQuickFixProposals(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	objectURI, ok := request.GetArguments()["object_uri"].(string)
+	if !ok || objectURI == "" {
+		return newToolResultError("object_uri is required"), nil
+	}
+
+	source := ""
+	if v, ok := request.GetArguments()["source"].(string); ok {
+		source = v
+	}
+
+	result, err := s.adtClient.GetQuickFixProposals(ctx, objectURI, source)
+	if err != nil {
+		return newToolResultError(fmt.Sprintf("QuickFix evaluation failed: %v", err)), nil
+	}
+
+	output, _ := json.MarshalIndent(result, "", "  ")
 	return mcp.NewToolResultText(string(output)), nil
 }
 

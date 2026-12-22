@@ -2301,6 +2301,35 @@
         "idempotentHint": false,
         "openWorldHint": true
       },
+      "description": "Get available quick fix proposals at a source position. Returns fix suggestions that can be applied to resolve errors or warnings.",
+      "inputSchema": {
+        "properties": {
+          "object_uri": {
+            "description": "ADT URI with position fragment (e.g. /sap/bc/adt/oo/classes/zcl_foo#start=10,5)",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source code context (optional, improves accuracy)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_uri"
+        ],
+        "type": "object"
+      },
+      "name": "GetQuickFixProposals"
+    },
+    "handler": "github.com/oisee/vibing-steampunk/internal/mcp.(*Server).handleGetQuickFixProposals-fm"
+  },
+  {
+    "tool": {
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Get source code of a specific version of an ABAP object. Use version_uri from GetRevisions output.",
       "inputSchema": {
         "properties": {
