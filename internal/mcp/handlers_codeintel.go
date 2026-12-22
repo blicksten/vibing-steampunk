@@ -210,7 +210,7 @@ func (s *Server) handleGetQuickFixProposals(ctx context.Context, request mcp.Cal
 
 	result, err := s.adtClient.GetQuickFixProposals(ctx, objectURI, source)
 	if err != nil {
-		return newToolResultError(fmt.Sprintf("QuickFix evaluation failed: %v", err)), nil
+		return newToolResultError(err.Error()), nil
 	}
 
 	output, _ := json.MarshalIndent(result, "", "  ")

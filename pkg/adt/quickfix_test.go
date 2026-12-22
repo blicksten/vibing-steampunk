@@ -2,8 +2,10 @@ package adt
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -136,6 +138,25 @@ func TestGetQuickFixProposals_Parse(t *testing.T) {
 		if result.Proposals[i] != w {
 			t.Errorf("Proposals[%d] = %+v, want %+v", i, result.Proposals[i], w)
 		}
+	}
+}
+
+func TestGetQuickFixProposals_EmptyIsEmptyList(t *testing.T) {
+	client, _ := newQuickFixTestClient(t, SafetyConfig{}, `<evaluationResults/>`)
+
+	result, err := client.GetQuickFixProposals(context.Background(), quickfixTestObjectURI, "")
+	if err != nil {
+		t.Fatalf("GetQuickFixProposals failed: %v", err)
+	}
+	out, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(out), `"proposals":[]`) {
+		t.Errorf("JSON = %s, want \"proposals\":[]", out)
+	}
+	if result.Count != 0 {
+		t.Errorf("Count = %d, want 0", result.Count)
 	}
 }
 

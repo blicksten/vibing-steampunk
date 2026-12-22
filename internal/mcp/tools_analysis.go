@@ -285,7 +285,7 @@ func (s *Server) registerCodeIntelTools(shouldRegister func(string) bool) {
 			mcp.WithDescription("Get available quick fix proposals at a source position. Returns fix suggestions that can be applied to resolve errors or warnings."),
 			mcp.WithString("object_uri",
 				mcp.Required(),
-				mcp.Description("ADT URI with position fragment (e.g. /sap/bc/adt/oo/classes/zcl_foo#start=10,5)"),
+				mcp.Description("ADT URI with position fragment (e.g. /sap/bc/adt/oo/classes/zcl_test/source/main#start=10,5)"),
 			),
 			mcp.WithString("source",
 				mcp.Description("Source code context (optional, improves accuracy)"),

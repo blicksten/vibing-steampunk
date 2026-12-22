@@ -44,7 +44,7 @@ func (c *Client) GetQuickFixProposals(ctx context.Context, objectURI string, sou
 	q.Set("uri", objectURI)
 
 	var body []byte
-	contentType := "application/*"
+	var contentType string
 	if source != "" {
 		body = []byte(source)
 		contentType = "text/plain"
@@ -64,6 +64,10 @@ func (c *Client) GetQuickFixProposals(ctx context.Context, objectURI string, sou
 	var eval QuickFixEvaluation
 	if err := xml.Unmarshal(resp.Body, &eval); err != nil {
 		return nil, fmt.Errorf("parsing quickfix evaluation: %w", err)
+	}
+
+	if eval.Proposals == nil {
+		eval.Proposals = []QuickFixProposal{}
 	}
 
 	return &QuickFixResult{

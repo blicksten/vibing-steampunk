@@ -2602,7 +2602,7 @@
       "inputSchema": {
         "properties": {
           "object_uri": {
-            "description": "ADT URI with position fragment (e.g. /sap/bc/adt/oo/classes/zcl_foo#start=10,5)",
+            "description": "ADT URI with position fragment (e.g. /sap/bc/adt/oo/classes/zcl_test/source/main#start=10,5)",
             "type": "string"
           },
           "source": {
