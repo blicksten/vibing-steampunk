@@ -71,6 +71,29 @@ func TestReadSourceByType(t *testing.T) {
 	}
 }
 
+func TestSourceMissingFieldsAreEmptyNotNil(t *testing.T) {
+	rows := sourceExports{tables: map[string][]map[string]any{
+		"SOURCE": {{"LINE": "  WRITE 'X'.  "}, {}, {"LINE": nil}},
+	}}
+	got := tableLines(rows, "SOURCE")
+	want := []string{"  WRITE 'X'.", "", ""}
+	if fmt.Sprint(got) != fmt.Sprint(want) || len(got) != len(want) {
+		t.Fatalf("rows: got %q, want %q", got, want)
+	}
+	list := sourceExports{scalars: map[string]any{"E_TAB_CODE": []any{"method RUN.", nil}}}
+	if got := tableLines(list, "E_TAB_CODE"); len(got) != 2 || got[1] != "" {
+		t.Fatalf("list: got %q", got)
+	}
+
+	noInclude := func(_ context.Context, _ string, _ rfc.Params) (exports, error) {
+		return sourceExports{scalars: map[string]any{"E_TAB_CODE": []any{"method RUN."}}}, nil
+	}
+	inc, lines, err := methodLines(context.Background(), noInclude, "ZCL_DEMO", "RUN")
+	if err != nil || inc != "" || len(lines) != 1 {
+		t.Fatalf("missing E_INCNAME: include %q, lines %q, err %v", inc, lines, err)
+	}
+}
+
 func TestReadSourceRefusesWhatItCannotRead(t *testing.T) {
 	f := &fakeSource{}
 	for _, tc := range [][3]string{{"TABL", "T000", ""}, {"METH", "ZCL_DEMO", ""}, {"CLAS", "ZCL_DEMO", "XX"}, {"PROG", "", ""}} {

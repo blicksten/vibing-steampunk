@@ -134,7 +134,16 @@ func methodLines(ctx context.Context, call callFn, class, method string) (string
 	if err != nil {
 		return "", nil, fmt.Errorf("SIW_RFC_READ_METHOD_SOURCE %s=>%s: %w", class, method, err)
 	}
-	return strings.TrimSpace(fmt.Sprint(r.Get("E_INCNAME"))), tableLines(r, "E_TAB_CODE"), nil
+	return str(r.Get("E_INCNAME")), tableLines(r, "E_TAB_CODE"), nil
+}
+
+// sourceLine is one source line without trailing blanks; a missing value is an
+// empty line, not the word "<nil>". Leading blanks are indentation and stay.
+func sourceLine(v any) string {
+	if v == nil {
+		return ""
+	}
+	return strings.TrimRight(fmt.Sprint(v), " ")
 }
 
 // tableLines reads a table of source lines whichever way the result carries
@@ -143,14 +152,14 @@ func methodLines(ctx context.Context, call callFn, class, method string) (string
 func tableLines(r exports, name string) []string {
 	var out []string
 	for _, row := range r.Table(name) {
-		out = append(out, strings.TrimRight(fmt.Sprint(row["LINE"]), " "))
+		out = append(out, sourceLine(row["LINE"]))
 	}
 	if len(out) > 0 {
 		return out
 	}
 	if list, ok := r.Get(name).([]any); ok {
 		for _, v := range list {
-			out = append(out, strings.TrimRight(fmt.Sprint(v), " "))
+			out = append(out, sourceLine(v))
 		}
 	}
 	return out

@@ -73,3 +73,33 @@ func TestDecodeRowsFallsBackToTheDelimiter(t *testing.T) {
 		t.Fatalf("rows = %v", rows)
 	}
 }
+
+// SAP trims trailing blanks, so a line can end before the last columns'
+// positions: the leading columns keep their values and the trailing ones are
+// empty.
+func TestDecodeRowsShortLineGivesEmptyTrailingColumns(t *testing.T) {
+	r := fakeExports{tables: map[string][]map[string]any{
+		"FIELDS": {
+			{"FIELDNAME": "ID", "OFFSET": "000000", "LENGTH": "000004"},
+			{"FIELDNAME": "TEXT", "OFFSET": "000005", "LENGTH": "000010"},
+			{"FIELDNAME": "FLAG", "OFFSET": "000016", "LENGTH": "000001"},
+		},
+		"DATA": {
+			{"WA": "0003|abc"},
+			{"WA": "0004"},
+		},
+	}}
+	rows := decodeRows(r)
+	want := []map[string]string{
+		{"ID": "0003", "TEXT": "abc", "FLAG": ""},
+		{"ID": "0004", "TEXT": "", "FLAG": ""},
+	}
+	for i, w := range want {
+		for k, v := range w {
+			got, ok := rows[i][k]
+			if !ok || got != v {
+				t.Fatalf("row %d = %v, want %v", i, rows[i], w)
+			}
+		}
+	}
+}
