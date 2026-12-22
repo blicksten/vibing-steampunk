@@ -34,7 +34,8 @@ A job still running when the wait ends is picked up later with its name and coun
 "spool": false and "joblog": false leave either out; "spool_max_bytes" caps the spool
 (default 256 KB, cut at a line end; "spool_truncated" says so). "delete": true removes
 the job once it has ended ("deleted" says so), unless a requested spool or log could
-not be read or the spool was truncated ("delete_error" says why). Without it the
+not be read, the spool was truncated or the job name does not start with VSP_
+("delete_error" says why). Without it the
 job stays in SM37. The job runs as the RFC user, with that user's authorizations, and
 does whatever the report does.
 

@@ -45,6 +45,24 @@ func TestFinishRun_SpoolReadThenDelete(t *testing.T) {
 	}
 }
 
+// A cancelled job (status A) is deleted too, so its spool is read first.
+func TestFinishRun_CancelledSpoolFailureKeepsTheJob(t *testing.T) {
+	read, saw := stubRunOutput(t, errors.New("spool gone"))
+	finishRun(context.Background(), nil, &saprfc.JobRun{Status: "A"}, true, true)
+	if !*read || len(*saw) != 1 || !(*saw)[0] {
+		t.Fatalf("spool read %t, delete saw unread %v: a cancelled job's failed spool read must keep it", *read, *saw)
+	}
+}
+
+func TestFinishRun_CancelledSpoolReadThenDelete(t *testing.T) {
+	read, saw := stubRunOutput(t, nil)
+	run := &saprfc.JobRun{Status: "A"}
+	finishRun(context.Background(), nil, run, true, true)
+	if !*read || run.Spool != "LIST" || len(*saw) != 1 || (*saw)[0] {
+		t.Fatalf("spool read %t (%q), delete saw unread %v", *read, run.Spool, *saw)
+	}
+}
+
 // --delete without --spool: nothing was asked for, so nothing is unread.
 func TestFinishRun_DeleteWithoutSpool(t *testing.T) {
 	read, saw := stubRunOutput(t, errors.New("must not be read"))

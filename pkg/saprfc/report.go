@@ -51,7 +51,9 @@ type JobRun struct {
 // DeleteIfEnded removes a job that has finished or was cancelled, once its
 // output has been read, and records the outcome on run. A job that is still
 // scheduled, released or running is left alone, and so is one whose requested
-// output could not be read or whose spool was truncated.
+// output could not be read, whose spool was truncated, or whose name does not
+// start with VSP_. The name check limits deletes by name only: it does not
+// prove that vsp created the job.
 func DeleteIfEnded(ctx context.Context, c *rfc.Client, run *JobRun) {
 	if run.Status != "F" && run.Status != "A" {
 		run.DeleteError = "not deleted: the job has not ended (status " + run.Status + ")"
@@ -65,12 +67,19 @@ func DeleteIfEnded(ctx context.Context, c *rfc.Client, run *JobRun) {
 		run.DeleteError = "not deleted: the spool was truncated by spool_max_bytes, so the job is kept to be read again with a larger spool_max_bytes"
 		return
 	}
-	if err := DeleteJob(ctx, c, run.JobName, run.JobCount); err != nil {
+	if !strings.HasPrefix(run.JobName, "VSP_") {
+		run.DeleteError = "not deleted: deletes are restricted to jobs named VSP_*"
+		return
+	}
+	if err := deleteJobFn(ctx, c, run.JobName, run.JobCount); err != nil {
 		run.DeleteError = err.Error()
 		return
 	}
 	run.Deleted = true
 }
+
+// deleteJobFn is DeleteJob; tests replace it to see which jobs reach SAP.
+var deleteJobFn = DeleteJob
 
 // jobStatusText turns a TBTCO status letter into words.
 func jobStatusText(s string) string {
@@ -407,6 +416,15 @@ func ReadSpoolStep(ctx context.Context, c *rfc.Client, jobName, jobCount string,
 	})
 	if err != nil {
 		return "", err
+	}
+	return spoolText(res)
+}
+
+// spoolText turns a BAPI_XBP_JOB_SPOOLLIST_READ answer into text. A RETURN of
+// type E or A is an error, so a failed read never looks like an empty spool.
+func spoolText(res exports) (string, error) {
+	if berr := bapiError("BAPI_XBP_JOB_SPOOLLIST_READ", res.Get("RETURN")); berr != nil {
+		return "", berr
 	}
 	var b strings.Builder
 	for _, row := range res.Table("SPOOL_LIST") {

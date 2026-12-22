@@ -296,10 +296,11 @@ var (
 	cliDeleteIfEnded = saprfc.DeleteIfEnded
 )
 
-// finishRun reads the spool list of a finished job when asked to, and then
-// deletes the job when asked to. A spool read that fails keeps the job.
+// finishRun reads the spool list of an ended job (finished or cancelled) when
+// asked to, and then deletes the job when asked to. A spool read that fails
+// keeps the job.
 func finishRun(ctx context.Context, c *rfc.Client, run *saprfc.JobRun, wantSpool, wantDelete bool) {
-	if wantSpool && run.Status == "F" {
+	if wantSpool && (run.Status == "F" || run.Status == "A") {
 		spool, err := cliReadSpool(ctx, c, run.JobName, run.JobCount)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "spool unavailable:", err)
@@ -684,7 +685,7 @@ func init() {
 	rfcRunCmd.Flags().String("variant", "", "Run with this saved variant; -p values override it")
 	rfcRunCmd.Flags().Int("wait", 0, "Seconds to wait for the job to finish (0 = do not wait)")
 	rfcRunCmd.Flags().Bool("spool", false, "Fetch the spool list once the job has finished")
-	rfcRunCmd.Flags().Bool("delete", false, "Delete the job once it has ended, unless its spool or log could not be read or the spool was truncated")
+	rfcRunCmd.Flags().Bool("delete", false, "Delete the job once it has ended, unless its spool or log could not be read, the spool was truncated or its name does not start with VSP_")
 	rfcSpoolCmd.Flags().Int("step", 1, "Job step number")
 	rfcDebuggeesCmd.Flags().String("user", "", "Only this user's debuggees (default: everyone)")
 	rfcDebuggeesCmd.Flags().Bool("json", false, "Emit JSON instead of one line per debuggee")

@@ -591,12 +591,12 @@ var (
 	rfcDeleteIfEnded = saprfc.DeleteIfEnded
 )
 
-// readJobOutput adds what a job left behind to run: its log, and once it has
-// finished, its spool list. Neither is worth failing the call over -- the job
+// readJobOutput adds what a job left behind to run: once it has ended
+// (finished or cancelled), its log and its spool list. Neither is worth failing the call over -- the job
 // ran either way -- so a read that fails is reported in the result instead.
 func readJobOutput(ctx context.Context, c *openrfc.Client, run *saprfc.JobRun, params map[string]any) {
 	ended := run.Status == "F" || run.Status == "A"
-	if want, ok := getBoolParam(params, "spool"); (!ok || want) && run.Status == "F" {
+	if want, ok := getBoolParam(params, "spool"); (!ok || want) && ended {
 		if spool, err := rfcReadSpool(ctx, c, run.JobName, run.JobCount); err != nil {
 			run.Spool = "spool unavailable: " + err.Error()
 			run.OutputUnread = true
