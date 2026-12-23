@@ -18,3 +18,19 @@ t~col, DESC/ASC to DESCENDING/ASCENDING, a closing period -- and says so in
 "Notes". A refused query comes back with SAP's message and a hint: the columns
 the table does have, what a name it cannot find is, or that the client field
 of a client-specific table cannot be in the WHERE condition.
+
+Outcome of a failed query (SAP query and RunQuery):
+When the ADT call ended in a transport failure or got a 401, the error result
+carries structuredContent next to the unchanged error text:
+  {"auth": "refused", "operation": "not_sent", "stage": "connect", "durationMs": 12}
+  auth        "refused" when the server answered 401 during this call;
+              "unknown" otherwise ("confirmed" is defined but never set)
+  operation   "not_sent" when the request is proven not to have reached the
+              server; "unknown" when it may have
+  stage       where the transport failure happened: "connect",
+              "awaiting_headers" or "reading_response"; left out when unknown
+              or when there was no transport failure
+  durationMs  milliseconds from the start of the call to the failure
+With an identity pin (--expect), a query the pin holds back carries it too:
+operation "not_sent" and no stage. Otherwise a validation error, a safety
+refusal or a complete non-401 answer from SAP has no structuredContent.

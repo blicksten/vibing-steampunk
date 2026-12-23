@@ -6,11 +6,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+
+	"github.com/oisee/vibing-steampunk/pkg/adt"
 )
 
 // registerUniversalTool registers a single SAP tool that routes to all handlers.
@@ -258,7 +261,23 @@ func newRequest(args map[string]any) mcp.CallToolRequest {
 
 // wrapErr wraps an error into a tool result.
 func wrapErr(op string, err error) *mcp.CallToolResult {
-	return newToolResultError(fmt.Sprintf("%s failed: %v", op, err))
+	text := fmt.Sprintf("%s failed: %v", op, err)
+	if op == "query" {
+		return queryErrorResult(text, err)
+	}
+	return newToolResultError(text)
+}
+
+// queryErrorResult is the error result of a SAP query: the text as given and,
+// when err carries the outcome of the failed ADT call, that outcome as
+// structuredContent.
+func queryErrorResult(text string, err error) *mcp.CallToolResult {
+	result := newToolResultError(text)
+	var outcomeErr *adt.OutcomeError
+	if errors.As(err, &outcomeErr) {
+		result.StructuredContent = outcomeErr.Outcome
+	}
+	return result
 }
 
 // newToolResultJSON marshals a value to JSON and returns it as a tool result.

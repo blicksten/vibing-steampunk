@@ -29,11 +29,14 @@ func (s *Server) identityRefusal(ctx context.Context, req mcp.CallToolRequest) *
 		return nil
 	}
 	rfcAction := false
+	queryCall := req.Params.Name == "RunQuery" || req.Params.Name == "rq"
 	if req.Params.Name == "SAP" {
 		action, _ := req.GetArguments()["action"].(string)
 		switch strings.ToLower(strings.TrimSpace(action)) {
 		case "", "info", "help":
 			return nil
+		case "query":
+			queryCall = true
 		case "rfc":
 			// A logon check sends no ADT request: it reads only what the
 			// pin already holds, and a stored refusal stops it before dialling.
@@ -49,6 +52,9 @@ func (s *Server) identityRefusal(ctx context.Context, req mcp.CallToolRequest) *
 	if err := s.adtClient.VerifyIdentity(ctx); err != nil {
 		if rfcAction && rfcChecksPinItself(err) {
 			return nil
+		}
+		if queryCall {
+			return queryErrorResult(err.Error(), err)
 		}
 		return newToolResultError(err.Error())
 	}

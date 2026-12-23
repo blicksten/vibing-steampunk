@@ -402,11 +402,18 @@ func (c *Client) IdentityStatus() (pin *IdentityPin, verified *Identity, refused
 // VerifyIdentity runs the preflight now if it has not run, and returns the
 // pin's verdict. It is free without a pin and after a verdict, and is what a
 // caller about to reach SAP by another route (WebSocket, RFC) uses first.
+// Its error carries the outcome of the call that the pin holds back: not
+// sent, and refused only when this preflight itself got a 401.
 func (c *Client) VerifyIdentity(ctx context.Context) error {
 	if c == nil || c.transport == nil {
 		return nil
 	}
-	return c.transport.checkIdentity(ctx)
+	rec := newOutcomeRecord()
+	if err := c.transport.checkIdentity(withOutcome(ctx, rec)); err != nil {
+		rec.notePreflightFailure()
+		return rec.wrap(err)
+	}
+	return nil
 }
 
 // systemInformationPath answers who and where in one GET: system ID, client

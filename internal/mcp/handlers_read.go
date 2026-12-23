@@ -136,7 +136,11 @@ func (s *Server) routeReadAction(ctx context.Context, action, objectType, object
 			if v, ok := getBoolParam(params, "all_rows"); ok {
 				args["all_rows"] = v
 			}
-			return s.callHandler(ctx, s.handleGetTableContents, args)
+			result, err := s.getTableContents(ctx, newRequest(args))
+			if err != nil {
+				return queryErrorResult(fmt.Sprintf(tableContentsFailed, err), err), true, nil
+			}
+			return result, true, nil
 		}
 		// The action was recognised. Saying so is the whole point: the chain
 		// would otherwise report that action="query" does not exist.
@@ -256,6 +260,16 @@ func (s *Server) handleGetTable(ctx context.Context, request mcp.CallToolRequest
 }
 
 func (s *Server) handleGetTableContents(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	result, _ := s.getTableContents(ctx, request)
+	return result, nil
+}
+
+// tableContentsFailed is the text of a failed table read.
+const tableContentsFailed = "Failed to get table contents: %v"
+
+// getTableContents is handleGetTableContents that also returns the ADT error
+// behind its error result, for the SAP query route to attach the outcome.
+func (s *Server) getTableContents(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	tableName, ok := request.GetArguments()["table_name"].(string)
 	if !ok || tableName == "" {
 		return newToolResultError("table_name is required"), nil
@@ -303,7 +317,7 @@ func (s *Server) handleGetTableContents(ctx context.Context, request mcp.CallToo
 
 	contents, err := s.adtClient.GetTableContents(ctx, tableName, fetchRows, sqlQuery)
 	if err != nil {
-		return newToolResultError(fmt.Sprintf("Failed to get table contents: %v", err)), nil
+		return newToolResultError(fmt.Sprintf(tableContentsFailed, err)), err
 	}
 
 	// Apply client-side offset
@@ -345,7 +359,7 @@ func (s *Server) handleRunQuery(ctx context.Context, request mcp.CallToolRequest
 
 	contents, err := s.adtClient.RunQuery(ctx, sqlQuery, maxRows)
 	if err != nil {
-		return newToolResultError(fmt.Sprintf("Failed to run query: %v", err)), nil
+		return queryErrorResult(fmt.Sprintf("Failed to run query: %v", err), err), nil
 	}
 
 	result, _ := json.MarshalIndent(contents, "", "  ")
