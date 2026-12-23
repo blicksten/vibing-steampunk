@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,6 +45,9 @@ import (
 func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectName string, params map[string]any) (result *mcp.CallToolResult, handled bool, rfcErr error) {
 	if action != "rfc" {
 		return nil, false, nil
+	}
+	if isVerifyLoginCall(action, params) {
+		return s.handleVerifyLogin(ctx, params), true, nil
 	}
 	// The target is a plain name (FM or table), so parseTarget puts it in objectType.
 	name := strings.TrimSpace(objectName)
@@ -247,6 +251,117 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 		return rfcResult(run)
 	}
 	return nil, true, fmt.Errorf("unknown rfc op %q (info, ping, probe, describe, call, search, read_table, source, run, job)", op)
+}
+
+// verifyLoginNotStarted is the reason given when no credentials reached SAP.
+const verifyLoginNotStarted = "not_started"
+
+// isVerifyLoginCall reports whether SAP(action, params) asks for a logon
+// check: action "rfc", params.op exactly the string "info" and
+// params.verify_login the boolean true. Anything else, "INFO", " info ", a
+// string "true", takes the ordinary RFC route. routeRFCAction and
+// identityRefusal both decide with this one function.
+func isVerifyLoginCall(action string, params map[string]any) bool {
+	if strings.ToLower(strings.TrimSpace(action)) != "rfc" {
+		return false
+	}
+	op, _ := params["op"].(string)
+	verify, _ := params["verify_login"].(bool)
+	return op == "info" && verify
+}
+
+// handleVerifyLogin answers SAP(action="rfc", params={"op":"info",
+// "verify_login":true}). The check goes only to this server's own system, so
+// a host, sysnr, port or user param refuses it before anything is dialled.
+//
+// The logon is SAP_USER, SAP_CLIENT and SAP_PASSWORD from the environment as
+// it was before ./.env loaded, and nothing else: not the server's own logon,
+// not rfc_user/rfc_password or VSP_<NAME>_RFC_PASSWORD. SAP_CLIENT must be
+// this server's client, and SAP_URL, when set, its URL; otherwise nothing is
+// dialled.
+func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *mcp.CallToolResult {
+	notStarted := verifyLoginResult(saprfc.VerifyResult{Reason: verifyLoginNotStarted})
+	for _, key := range []string{"host", "sysnr", "port", "user"} {
+		if _, ok := params[key]; ok {
+			return notStarted
+		}
+	}
+
+	env := s.config.StartupEnviron
+	user, password := startupEnv(env, "SAP_USER"), startupEnv(env, "SAP_PASSWORD")
+	client := strings.TrimSpace(startupEnv(env, "SAP_CLIENT"))
+	if user == "" || password == "" || client == "" {
+		return notStarted
+	}
+	ownClient := strings.TrimSpace(s.config.Client)
+	if ownClient == "" {
+		ownClient = defaultSAPClient
+	}
+	if client != ownClient {
+		return notStarted
+	}
+	if url := startupEnv(env, "SAP_URL"); url != "" && !sameSystem(url, client, s.config.BaseURL, ownClient) {
+		return notStarted
+	}
+
+	// The own system's gateway address only; every other credential field
+	// stays empty.
+	in := saprfc.Input{
+		URL:      s.config.BaseURL,
+		User:     user,
+		Password: password,
+		Client:   client,
+		Language: "E",
+
+		TransportCmd: len(s.config.TransportCmd) > 0,
+	}
+	if cfg, _, err := config.LoadSystems(); err == nil && cfg != nil {
+		_, sys, ok, oerr := s.ownSystem(cfg)
+		if oerr != nil {
+			return notStarted
+		}
+		if ok {
+			in.RFCHost, in.RFCSysnr, in.RFCPort = sys.RFCHost, sys.RFCSysnr, sys.RFCPort
+		}
+	}
+	if s.adtClient != nil {
+		if pin, _, _ := s.adtClient.IdentityStatus(); pin != nil {
+			in.Expect = pin
+		}
+	}
+	p, err := saprfc.Resolve(in)
+	if err != nil {
+		return notStarted
+	}
+	return verifyLoginResult(verifyLogin(ctx, p))
+}
+
+// verifyLogin is saprfc.VerifyLogin, a variable so a test can see the
+// parameters a logon check would dial with.
+var verifyLogin = saprfc.VerifyLogin
+
+// startupEnv is the value of key in env (os.Environ form), "" when absent.
+// Names match case-insensitively on Windows, as os.Getenv does there.
+func startupEnv(env []string, key string) string {
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && (k == key || runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			return v
+		}
+	}
+	return ""
+}
+
+// verifyLoginResult is the logon check's answer: one text block of compact
+// JSON, an error result unless the logon was verified.
+func verifyLoginResult(r saprfc.VerifyResult) *mcp.CallToolResult {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return newToolResultError(`{"reason":"unknown"}`)
+	}
+	result := mcp.NewToolResultText(string(data))
+	result.IsError = !r.Verified
+	return result
 }
 
 // rfcClientFor returns a client for this call and a release function. Calls

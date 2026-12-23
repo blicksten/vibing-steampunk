@@ -15,7 +15,7 @@ import (
 
 // registerUniversalTool registers a single SAP tool that routes to all handlers.
 func (s *Server) registerUniversalTool() {
-	s.mcpServer.AddTool(mcp.NewTool("SAP",
+	tool := mcp.NewTool("SAP",
 		mcp.WithDescription(`SAP ABAP development: read/edit/create/test/analyze/debug objects on a live SAP system.
 
 common target types: CLAS, PROG, INTF, FUNC, FUGR, DDLS, DDLX, TABL, DEVC, BDEF, SRVD
@@ -44,7 +44,11 @@ SAP(action="help") — full docs; SAP(action="help", target="tips") — best pra
 		mcp.WithObject("params",
 			mcp.Description("Action-specific parameters as a JSON object"),
 		),
-	), s.handleUniversalTool)
+	)
+	// The root of the input schema says that this tool answers
+	// SAP(action="rfc", params={"op":"info","verify_login":true}).
+	tool.InputSchema.AdditionalFields = map[string]any{"x-vsp-rfc-login": true}
+	s.mcpServer.AddTool(tool, s.handleUniversalTool)
 }
 
 // handleUniversalTool dispatches universal SAP(action, target, params) calls to domain-specific route functions.

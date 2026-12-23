@@ -139,6 +139,12 @@ type Config struct {
 	// credentials) apply to this server only.
 	SystemName string
 
+	// StartupEnviron is the process environment as it was before ./.env was
+	// loaded, in os.Environ form. The RFC logon check takes SAP_USER,
+	// SAP_CLIENT, SAP_PASSWORD and SAP_URL from it only, so a value that .env
+	// adds never counts.
+	StartupEnviron []string
+
 	// Debugger configuration
 	TerminalID string // SAP GUI terminal ID for cross-tool breakpoint sharing
 

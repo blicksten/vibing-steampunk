@@ -5,6 +5,7 @@ Go. A system reachable over HTTPS is not necessarily reachable here: the
 gateway is a different port and is often closed.
 
   SAP(action="rfc", params={"op": "info"})
+  SAP(action="rfc", params={"op": "info", "verify_login": true})   - logon check with SAP_USER/SAP_CLIENT/SAP_PASSWORD from the startup environment; JSON {"systemId","client","user","verified":true} or {"reason": "not_started"|"credentials"|"unknown"}
   SAP(action="rfc", params={"op": "ping"})
   SAP(action="rfc", params={"op": "probe"})     - system fingerprint
   SAP(action="rfc", target="STFC_CONNECTION", params={"op": "describe"})   (describe is the default with a target)

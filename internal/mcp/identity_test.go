@@ -179,6 +179,98 @@ func TestDebugSessionTransportCarriesThePin(t *testing.T) {
 	}
 }
 
+// verifyLoginParams is the logon check's params for rfcCall.
+const verifyLoginParams = `{"op":"info","verify_login":true}`
+
+// pinnedVerifyLoginServer is a pinned server whose start-up environment holds
+// a complete logon for its own system, run from an empty directory with an
+// own entry whose gateway is never dialled (verifyLogin is stubbed).
+func pinnedVerifyLoginServer(t *testing.T, url string) *Server {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	s := pinnedServer(t, url, "A4H.001/DEVELOPER")
+	s.config.StartupEnviron = []string{"SAP_USER=DEVELOPER", "SAP_PASSWORD=fake-secret", "SAP_CLIENT=001", "SAP_URL=" + url}
+	writeOwnEntry(t, url, "001", 3399, "")
+	return s
+}
+
+// A logon check under a pin sends no ADT request: identityRefusal reads only
+// what the pin already holds, and nothing is stored yet.
+func TestVerifyLoginSendsNoADTPreflight(t *testing.T) {
+	sap, seen := identityFake(t, "A4H", "001", "DEVELOPER")
+	s := pinnedVerifyLoginServer(t, sap.URL)
+	got := stubVerifyLogin(t)
+	result := rfcCall(t, s, verifyLoginParams)
+	if result.IsError {
+		t.Errorf("the logon check failed:\n%s", resultText(result))
+	}
+	if len(*got) != 1 {
+		t.Errorf("logon checks = %d, want 1", len(*got))
+	}
+	if requests := seen(); len(requests) != 0 {
+		t.Errorf("the logon check sent ADT requests: %v", requests)
+	}
+}
+
+// Plain op "info" under a pin keeps the ADT preflight: exactly one request.
+func TestPlainRFCInfoKeepsTheADTPreflight(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("HOME", dir)
+	sap, seen := identityFake(t, "A4H", "001", "DEVELOPER")
+	got := stubVerifyLogin(t)
+	rfcCall(t, pinnedServer(t, sap.URL, "A4H.001/DEVELOPER"), `{"op":"info"}`)
+	if requests := seen(); len(requests) != 1 {
+		t.Errorf("plain info must send the preflight once; it saw %v", requests)
+	}
+	if len(*got) != 0 {
+		t.Errorf("plain info ran %d logon checks, want 0", len(*got))
+	}
+}
+
+// A refusal the pin already stored (another system, or a password SAP refused
+// over basic auth) gives not_started: no further ADT request, nothing dialled.
+func TestVerifyLoginStoredRefusalNotStarted(t *testing.T) {
+	cases := []struct {
+		name string
+		fake func(t *testing.T) (*httptest.Server, func() []string)
+	}{
+		{"SID mismatch", func(t *testing.T) (*httptest.Server, func() []string) {
+			return identityFake(t, "B4H", "001", "DEVELOPER")
+		}},
+		{"basic-auth 401", func(t *testing.T) (*httptest.Server, func() []string) {
+			return statusFake(t, http.StatusUnauthorized)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sap, seen := tc.fake(t)
+			s := pinnedVerifyLoginServer(t, sap.URL)
+			if err := s.adtClient.VerifyIdentity(context.Background()); err == nil {
+				t.Fatal("the preflight was not refused")
+			}
+			if _, _, refused := s.adtClient.IdentityStatus(); refused == nil {
+				t.Fatal("no refusal stored")
+			}
+			before := len(seen())
+			got := stubVerifyLogin(t)
+
+			result := rfcCall(t, s, verifyLoginParams)
+			if !result.IsError || resultText(result) != `{"reason":"not_started"}` {
+				t.Errorf("result = %s (isError %v), want {\"reason\":\"not_started\"} as an error", resultText(result), result.IsError)
+			}
+			if len(*got) != 0 {
+				t.Errorf("logon checks = %d, want 0", len(*got))
+			}
+			if requests := seen(); len(requests) != before {
+				t.Errorf("ADT requests after the stored refusal: %v", requests[before:])
+			}
+		})
+	}
+}
+
 // An RFC call that names another logon user than the pin's is refused before
 // the gateway is dialled, even when the server's own ADT logon matches.
 func TestRFCUserOverrideContradictingThePinIsRefused(t *testing.T) {

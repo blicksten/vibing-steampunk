@@ -2408,7 +2408,8 @@
         "required": [
           "action"
         ],
-        "type": "object"
+        "type": "object",
+        "x-vsp-rfc-login": true
       },
       "name": "SAP"
     },

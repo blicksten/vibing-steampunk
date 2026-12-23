@@ -10,6 +10,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/oisee/vibing-steampunk/pkg/adt"
+	"github.com/oisee/vibing-steampunk/pkg/saprfc"
 )
 
 // identityRefusal holds a tool call to the identity pin before it runs.
@@ -34,6 +35,14 @@ func (s *Server) identityRefusal(ctx context.Context, req mcp.CallToolRequest) *
 		case "", "info", "help":
 			return nil
 		case "rfc":
+			// A logon check sends no ADT request: it reads only what the
+			// pin already holds, and a stored refusal stops it before dialling.
+			if isVerifyLoginCall(action, getObject(req.GetArguments(), "params")) {
+				if _, _, refused := s.adtClient.IdentityStatus(); refused != nil {
+					return verifyLoginResult(saprfc.VerifyResult{Reason: verifyLoginNotStarted})
+				}
+				return nil
+			}
 			rfcAction = true
 		}
 	}
