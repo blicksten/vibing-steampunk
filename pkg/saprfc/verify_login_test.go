@@ -134,41 +134,42 @@ func TestVerifyLoginPasswordRefusalIsCredentials(t *testing.T) {
 }
 
 // Any dial failure other than the exact English password refusal or a
-// transport error before the logon gives unknown.
+// transport error before the logon gives unknown, and Detail names its cause.
 func TestVerifyLoginOtherDialErrorsAreUnknown(t *testing.T) {
 	const refusalText = "Name or password is incorrect (repeat logon)"
 	for _, tc := range []struct {
-		name   string
-		err    error
-		detail string // part of Detail; "" means no detail
+		name  string
+		err   error
+		cause string
 	}{
-		{"German text", logonRejected("Name oder Kennwort ist nicht richtig"), "without a message number"},
-		{"locked user", logonRejected("User is locked. Please notify the person responsible"), "without a message number"},
-		{"text with another suffix", logonRejected("Name or password is incorrect (user locked)"), "without a message number"},
-		{"lower case", logonRejected("name or password is incorrect"), "without a message number"},
-		{"no text", &rfc.LogonError{}, "text of 0 bytes"},
-		{"locked user by number", sapMessage("00", "158", ""), "message 00 158"},
-		{"another number beats the text", sapMessage("00", "158", refusalText), "message 00 158"},
-		{"same number of another class", sapMessage("ZZ", "152", refusalText), "message ZZ 152"},
-		{"class without number", sapMessage("00", "", refusalText), "class of 2 bytes, number of 0 bytes"},
-		{"class in a namespace", sapMessage("/DEMO/MSG_1", "001", ""), "message /DEMO/MSG_1 001"},
-		{"class too long", sapMessage(strings.Repeat("A", 21), "001", ""), "class of 21 bytes, number of 3 bytes"},
-		{"class with other characters", sapMessage("Name x", "001", ""), "class of 6 bytes, number of 3 bytes"},
-		{"class with a line break inside", sapMessage("Z\nZ", "001", ""), "class of 3 bytes, number of 3 bytes"},
-		{"number not digits", sapMessage("00", "1x2", ""), "class of 2 bytes, number of 3 bytes"},
-		{"not decoded", &rfc.LogonError{UndecodedRule: "error-preamble", UndecodedShape: "0x0103/4 0x0402/88"}, "(rule error-preamble): 0x0103/4 0x0402/88"},
-		{"refusal without a reply", fmt.Errorf("%w: %s", rfc.ErrLogonRejected, refusalText), ""},
-		{"context during logon", fmt.Errorf("%w: %v", rfc.ErrLogonRejected, context.DeadlineExceeded), ""},
-		{"bare context error", context.DeadlineExceeded, ""},
-		{"canceled", context.Canceled, ""},
-		{"pool timeout", fmt.Errorf("%w: acquire", rfc.ErrPoolExhausted), ""},
-		{"protocol", fmt.Errorf("%w: Host and User are required", rfc.ErrProtocol), ""},
+		{"German text", logonRejected("Name oder Kennwort ist nicht richtig"), "sap_message: no number, text of 36 bytes"},
+		{"text with another suffix", logonRejected("Name or password is incorrect (user locked)"), "sap_message: no number, text of 43 bytes"},
+		{"lower case", logonRejected("name or password is incorrect"), "sap_message: no number, text of 29 bytes"},
+		{"no text", &rfc.LogonError{}, "sap_message: no number, text of 0 bytes"},
+		{"locked user by number", sapMessage("00", "158", ""), "sap_message: 00 158"},
+		{"another number beats the text", sapMessage("00", "158", refusalText), "sap_message: 00 158"},
+		{"same number of another class", sapMessage("ZZ", "152", refusalText), "sap_message: ZZ 152"},
+		{"class without number", sapMessage("00", "", refusalText), "sap_message: unusual, class of 2 bytes, number of 0 bytes"},
+		{"class in a namespace", sapMessage("/DEMO/MSG_1", "001", ""), "sap_message: /DEMO/MSG_1 001"},
+		{"class too long", sapMessage(strings.Repeat("A", 21), "001", ""), "sap_message: unusual, class of 21 bytes, number of 3 bytes"},
+		{"class with other characters", sapMessage("Name x", "001", ""), "sap_message: unusual, class of 6 bytes, number of 3 bytes"},
+		{"class with a line break inside", sapMessage("Z\nZ", "001", ""), "sap_message: unusual, class of 3 bytes, number of 3 bytes"},
+		{"number not digits", sapMessage("00", "1x2", ""), "sap_message: unusual, class of 2 bytes, number of 3 bytes"},
+		{"not decoded", &rfc.LogonError{UndecodedRule: "error-preamble", UndecodedShape: "0x0103/4 0x0402/88"}, "undecoded_reply: rule error-preamble, fields 0x0103/4 0x0402/88"},
+		{"not decoded beats the text", &rfc.LogonError{UndecodedRule: "error-preamble", Text: refusalText}, "undecoded_reply: rule error-preamble, fields "},
+		{"refusal text without a type", fmt.Errorf("%w: %s", rfc.ErrLogonRejected, refusalText), "other"},
+		{"bare context error", context.DeadlineExceeded, "timeout"},
+		{"canceled", context.Canceled, "canceled"},
+		{"reset", fmt.Errorf("%w: transport: read: read tcp 127.0.0.1:1: reset", rfc.ErrLogonRejected), "network_error"},
+		{"session error", fmt.Errorf("%w: client: cpic session: identity", rfc.ErrLogonRejected), "protocol_error"},
+		{"pool timeout", fmt.Errorf("%w: acquire", rfc.ErrPoolExhausted), "other"},
+		{"protocol", fmt.Errorf("%w: Host and User are required", rfc.ErrProtocol), "other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := fakeVerify(t, tc.err, "A4H")
 			got := VerifyLogin(context.Background(), verifyParams())
-			if (tc.detail == "") != (got.Detail == "") || !strings.Contains(got.Detail, tc.detail) {
-				t.Errorf("detail = %q, want it to contain %q", got.Detail, tc.detail)
+			if want := "stage=logon cause=" + tc.cause; got.Detail != want {
+				t.Errorf("detail = %q, want %q", got.Detail, want)
 			}
 			if raw, err := json.Marshal(got); err != nil || string(raw) != `{"reason":"unknown"}` {
 				t.Errorf("answer = %s (%v), want only the reason", raw, err)
@@ -186,14 +187,19 @@ func TestVerifyLoginOtherDialErrorsAreUnknown(t *testing.T) {
 // not_started, even a transport error: the credentials were already sent.
 func TestVerifyLoginSystemInfoErrorIsUnknown(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
+		name  string
+		err   error
+		cause string
 	}{
-		{"missing authorization", fmt.Errorf("RFC_SYSTEM_INFO: No RFC authorization for function module RFC_SYSTEM_INFO")},
-		{"not authenticated", fmt.Errorf("%w: RFC_SYSTEM_INFO", rfc.ErrNotAuthenticated)},
-		{"transport lost", fmt.Errorf("%w: read tcp: connection reset", rfc.ErrTransport)},
-		{"timeout", fmt.Errorf("%w: RFC_SYSTEM_INFO", rfc.ErrTimeout)},
-		{"context", context.Canceled},
+		{"missing authorization", &rfc.ABAPException{Kind: rfc.KindRuntime, PlainText: "No RFC authorization for TESTUSER"}, "abap_runtime: no number, text of 33 bytes"},
+		{"ABAP message", &rfc.ABAPException{Kind: rfc.KindMessage, MessageClass: "00", MessageNumber: "158"}, "abap_message: 00 158"},
+		{"password refusal by number", &rfc.ABAPException{Kind: rfc.KindMessage, MessageClass: "00", MessageNumber: "152"}, "abap_message: 00 152, the password refusal"},
+		{"password refusal by text", &rfc.ABAPException{Kind: rfc.KindRuntime, PlainText: "Name or password is incorrect (repeat logon)"}, "abap_runtime: no number, text of 44 bytes, the password refusal"},
+		{"second logon refused", sapMessage("00", "152", ""), "sap_message: 00 152"},
+		{"not authenticated", fmt.Errorf("%w: RFC_SYSTEM_INFO", rfc.ErrNotAuthenticated), "other"},
+		{"transport lost", fmt.Errorf("%w: transport: connection closed", rfc.ErrTransport), "connection_closed"},
+		{"timeout", fmt.Errorf("%w: %w", rfc.ErrTimeout, context.DeadlineExceeded), "timeout"},
+		{"context", context.Canceled, "canceled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := fakeVerify(t, nil, "")
@@ -202,8 +208,8 @@ func TestVerifyLoginSystemInfoErrorIsUnknown(t *testing.T) {
 				return "", tc.err
 			}
 			got := VerifyLogin(context.Background(), verifyParams())
-			if got != (VerifyResult{Reason: reasonUnknown}) {
-				t.Errorf("got %+v, want reason %q only", got, reasonUnknown)
+			if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=" + tc.cause}); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
 			}
 			checkVerifyCounts(t, n, 1, 1)
 		})
@@ -215,8 +221,8 @@ func TestVerifyLoginUnusableSIDIsUnknown(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", sid), func(t *testing.T) {
 			n := fakeVerify(t, nil, sid)
 			got := VerifyLogin(context.Background(), verifyParams())
-			if got != (VerifyResult{Reason: reasonUnknown}) {
-				t.Errorf("got %+v, want reason %q only", got, reasonUnknown)
+			if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=no_system_id"}); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
 			}
 			checkVerifyCounts(t, n, 1, 1)
 		})
@@ -274,8 +280,8 @@ func TestVerifyLoginPinSIDMismatchAfterLogonIsUnknown(t *testing.T) {
 	p := verifyParams()
 	p.Expect = pin(t, "A4H.001/TESTUSER")
 	got := VerifyLogin(context.Background(), p)
-	if got != (VerifyResult{Reason: reasonUnknown}) {
-		t.Errorf("got %+v, want reason %q only", got, reasonUnknown)
+	if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=system_mismatch"}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 	checkVerifyCounts(t, n, 1, 1)
 }

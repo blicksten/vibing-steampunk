@@ -423,7 +423,7 @@ func captureStderr(t *testing.T, run func()) string {
 // answer; without a detail nothing is written.
 func TestVerifyLogin_DetailOnStderrOnly(t *testing.T) {
 	for _, tc := range []struct{ name, detail, want string }{
-		{"detail", "SAP refused the logon with message 00 158", "[RFC] logon check: SAP refused the logon with message 00 158\n"},
+		{"detail", "stage=logon cause=sap_message: 00 158", "[RFC] logon check: stage=logon cause=sap_message: 00 158\n"},
 		{"no detail", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -22,9 +22,11 @@ type VerifyResult struct {
 	User     string `json:"user,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 
-	// Detail says for the log why a refused logon is unknown: SAP's message
-	// number, or the rule and field lengths of a reply that did not decode. It
-	// holds no text or value of the reply and is not part of the answer.
+	// Detail says for the log why the reason is unknown, "stage=<stage>
+	// cause=<cause>" and for some causes ": <message number, return codes, or
+	// the protocol header, field tags and lengths of a reply>". It is set for
+	// every unknown, never holds an error text, a host, a user or a message
+	// text, and is not part of the answer.
 	Detail string `json:"-"`
 }
 
@@ -67,64 +69,125 @@ func VerifyLogin(ctx context.Context, p Params) VerifyResult {
 	}
 	c, err := dialRFC(ctx, p, 0)
 	if err != nil {
-		reason, detail := classifyLogonError(err)
-		return VerifyResult{Reason: reason, Detail: detail}
+		return classifyLogonError(err)
 	}
 	defer closeRFC(ctx, c)
 
 	sid, err := rfcSystemID(ctx, c)
 	if err != nil {
-		return VerifyResult{Reason: reasonUnknown}
+		return unknown(stageSystemInfo, errorCause(err))
 	}
 	sid = strings.ToUpper(strings.TrimSpace(sid))
 	if strings.Trim(sid, "?") == "" { // empty, or "???" when the system does not say
-		return VerifyResult{Reason: reasonUnknown}
+		return unknown(stageSystemInfo, "no_system_id")
 	}
 	user := strings.ToUpper(p.User)
 	if p.Expect != nil {
 		id := adt.Identity{SID: sid, Client: p.Client, User: user, Source: "RFC_SYSTEM_INFO"}
 		if err := p.Expect.Check(id); err != nil {
-			return VerifyResult{Reason: reasonUnknown}
+			return unknown(stageSystemInfo, "system_mismatch")
 		}
 	}
 	return VerifyResult{Verified: true, SystemID: sid, Client: p.Client, User: user}
 }
 
-// classifyLogonError maps a dial error to a reason, and to a detail when SAP
-// answered and the reason is unknown. ErrTransport is raised before any
-// credentials are sent. A message number decides alone; the text counts only
-// when the reply states no number.
-func classifyLogonError(err error) (reason, detail string) {
+// The stages of a check that can end as unknown: the logon itself, and
+// RFC_SYSTEM_INFO after a logon that succeeded.
+const (
+	stageLogon      = "logon"
+	stageSystemInfo = "system_info"
+)
+
+func unknown(stage, cause string) VerifyResult {
+	return VerifyResult{Reason: reasonUnknown, Detail: "stage=" + stage + " cause=" + cause}
+}
+
+// classifyLogonError maps a dial error to a result. ErrTransport is raised
+// before any credentials are sent. A message number decides alone; the text
+// counts only when the reply states no number.
+func classifyLogonError(err error) VerifyResult {
 	if errors.Is(err, rfc.ErrTransport) {
-		return reasonNotStarted, ""
+		return VerifyResult{Reason: reasonNotStarted}
 	}
 	var refusal *rfc.LogonError
-	if !errors.As(err, &refusal) {
-		return reasonUnknown, ""
+	if errors.As(err, &refusal) && refusal.UndecodedRule == "" && refusal.UndecodedShape == "" &&
+		isPasswordRefusal(refusal.MessageClass, refusal.MessageNumber, refusal.Text) {
+		return VerifyResult{Reason: reasonCredentials}
 	}
-	class, number := strings.TrimSpace(refusal.MessageClass), strings.TrimSpace(refusal.MessageNumber)
-	text := strings.TrimSpace(refusal.Text)
-	switch {
-	case refusal.UndecodedRule != "" || refusal.UndecodedShape != "":
-		return reasonUnknown, fmt.Sprintf("SAP's reply did not decode (rule %s): %s", refusal.UndecodedRule, refusal.UndecodedShape)
-	case class == passwordRefusalClass && number == passwordRefusalNumber:
-		return reasonCredentials, ""
-	case class != "" || number != "":
-		return reasonUnknown, "SAP refused the logon with " + messageID(class, number)
-	case slices.Contains(passwordRefusals, text):
-		return reasonCredentials, ""
+	return unknown(stageLogon, errorCause(err))
+}
+
+func isPasswordRefusal(class, number, text string) bool {
+	class, number = strings.TrimSpace(class), strings.TrimSpace(number)
+	if class != "" || number != "" {
+		return class == passwordRefusalClass && number == passwordRefusalNumber
 	}
-	return reasonUnknown, fmt.Sprintf("SAP refused the logon without a message number; its text of %d bytes is not the password refusal", len(text))
+	return slices.Contains(passwordRefusals, strings.TrimSpace(text))
+}
+
+// errorCauses names the failures that open-rfc-go reports without a type of
+// its own, by the fixed part of its error text. The first match counts.
+var errorCauses = []struct{ text, cause string }{
+	{"context deadline exceeded", "timeout"},
+	{"i/o timeout", "timeout"},
+	{"context canceled", "canceled"},
+	{"CM_NO_DATA_RECEIVED", "no_data"}, // SAP ended the conversation normally, without a reply
+	{"transport: connection closed", "connection_closed"},
+	{"transport: ", "network_error"},
+	{"appc: ", "protocol_error"},
+	{"client: cpic session", "protocol_error"},
+}
+
+// errorCause names the cause of err without repeating its text, which may hold
+// a host, a user or anything SAP sent.
+func errorCause(err error) string {
+	var refusal *rfc.LogonError
+	if errors.As(err, &refusal) {
+		if refusal.UndecodedRule != "" || refusal.UndecodedShape != "" {
+			return fmt.Sprintf("undecoded_reply: rule %s, fields %s", refusal.UndecodedRule, refusal.UndecodedShape)
+		}
+		return "sap_message: " + messageID(refusal.MessageClass, refusal.MessageNumber, refusal.Text)
+	}
+	var abap *rfc.ABAPException
+	if errors.As(err, &abap) {
+		text := abap.T100Text
+		if text == "" {
+			text = abap.PlainText
+		}
+		cause := "abap_" + string(abap.Kind) + ": " + messageID(abap.MessageClass, abap.MessageNumber, text)
+		if isPasswordRefusal(abap.MessageClass, abap.MessageNumber, text) {
+			cause += ", the password refusal"
+		}
+		return cause
+	}
+	text := err.Error()
+	if _, codes, ok := strings.Cut(text, "APPC return code "); ok {
+		var appc, sap uint32
+		if n, _ := fmt.Sscanf(codes, "%d and SAP return code %d", &appc, &sap); n == 2 {
+			return fmt.Sprintf("gateway_error: APPC return code %d, SAP return code %d", appc, sap)
+		}
+	}
+	for _, c := range errorCauses {
+		if strings.Contains(text, c.text) {
+			return c.cause
+		}
+	}
+	return "other"
 }
 
 // messageID names a SAP message for the log. Fields that do not look like a
 // message class (up to 20 of A-Z, 0-9, _ and /) and a three-digit number may
-// hold anything, so only their lengths are given.
-func messageID(class, number string) string {
+// hold anything, so only their lengths are given, as for the text of a message
+// without both.
+func messageID(class, number, text string) string {
 	const digits = "0123456789"
-	if class != "" && len(class) <= 20 && strings.Trim(class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_/"+digits) == "" &&
-		len(number) == 3 && strings.Trim(number, digits) == "" {
-		return "message " + class + " " + number
+	class, number = strings.TrimSpace(class), strings.TrimSpace(number)
+	switch {
+	case class == "" && number == "":
+		return fmt.Sprintf("no number, text of %d bytes", len(strings.TrimSpace(text)))
+	case class != "" && len(class) <= 20 && strings.Trim(class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ_/"+digits) == "" &&
+		len(number) == 3 && strings.Trim(number, digits) == "":
+		return class + " " + number
 	}
-	return fmt.Sprintf("an unusual message: class of %d bytes, number of %d bytes", len(class), len(number))
+	return fmt.Sprintf("unusual, class of %d bytes, number of %d bytes", len(class), len(number))
 }
