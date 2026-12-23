@@ -20,6 +20,7 @@ func (s *Server) registerTransportTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetTransport") {
 		s.mcpServer.AddTool(mcp.NewTool("GetTransport",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Get detailed transport information including objects and tasks. Requires --enable-transports OR --allow-transportable-edits flag."),
 			mcp.WithString("transport",
 				mcp.Required(),

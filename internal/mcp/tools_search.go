@@ -10,6 +10,7 @@ import (
 func (s *Server) registerSearchTools(shouldRegister func(string) bool) {
 	if shouldRegister("SearchObject") {
 		s.mcpServer.AddTool(mcp.NewTool("SearchObject",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Search for ABAP objects using quick search"),
 			mcp.WithString("query",
 				mcp.Required(),

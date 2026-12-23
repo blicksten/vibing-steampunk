@@ -84,6 +84,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetTable") {
 		s.mcpServer.AddTool(mcp.NewTool("GetTable",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Retrieve ABAP table structure"),
 			mcp.WithString("table_name",
 				mcp.Required(),
@@ -94,6 +95,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetTableContents") {
 		s.mcpServer.AddTool(mcp.NewTool("GetTableContents",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Retrieve contents of an ABAP table. For simple queries use table_name + max_rows. For filtered queries use sql_query parameter with ABAP SQL syntax (use ASCENDING/DESCENDING, not ASC/DESC)."),
 			mcp.WithString("table_name",
 				mcp.Required(),
@@ -119,6 +121,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("RunQuery") {
 		s.mcpServer.AddTool(mcp.NewTool("RunQuery",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Execute a freestyle SQL query against the SAP database. Uses ABAP SQL syntax, not standard SQL; common ANSI spellings are rewritten and noted (t.col to t~col, ASC/DESC to ASCENDING/DESCENDING, a closing period or semicolon dropped). Use max_rows instead of LIMIT. GROUP BY and WHERE work normally."),
 			mcp.WithString("sql_query",
 				mcp.Required(),
@@ -174,6 +177,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetStructure") {
 		s.mcpServer.AddTool(mcp.NewTool("GetStructure",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Retrieve ABAP Structure"),
 			mcp.WithString("structure_name",
 				mcp.Required(),
@@ -184,6 +188,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetPackage") {
 		s.mcpServer.AddTool(mcp.NewTool("GetPackage",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Retrieve ABAP package details. With inventory=true: every TADIR object (type, name, author, created on), the subpackages (TDEVC) and any abapGit repository registered for the package, in one read-only call."),
 			mcp.WithString("package_name",
 				mcp.Required(),
@@ -240,6 +245,7 @@ func (s *Server) registerReadTools(shouldRegister func(string) bool) {
 func (s *Server) registerVersionHistoryTools(shouldRegister func(string) bool) {
 	if shouldRegister("GetRevisions") {
 		s.mcpServer.AddTool(mcp.NewTool("GetRevisions",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("List version history (revisions) of an ABAP object. Returns versions with dates, authors, and transport requests. Use version URIs with GetRevisionSource or CompareVersions."),
 			mcp.WithString("type",
 				mcp.Required(),
@@ -260,6 +266,7 @@ func (s *Server) registerVersionHistoryTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("GetRevisionSource") {
 		s.mcpServer.AddTool(mcp.NewTool("GetRevisionSource",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Get source code of a specific version of an ABAP object. Use version_uri from GetRevisions output."),
 			mcp.WithString("version_uri",
 				mcp.Required(),
@@ -270,6 +277,7 @@ func (s *Server) registerVersionHistoryTools(shouldRegister func(string) bool) {
 
 	if shouldRegister("CompareVersions") {
 		s.mcpServer.AddTool(mcp.NewTool("CompareVersions",
+			mcp.WithReadOnlyHintAnnotation(true),
 			mcp.WithDescription("Compare two versions of an ABAP object with unified diff. Use version URIs from GetRevisions. Use 'current' as version2_uri to compare against the active version."),
 			mcp.WithString("type",
 				mcp.Required(),

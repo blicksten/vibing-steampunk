@@ -115,6 +115,7 @@ func (s *Server) routeSourceAction(ctx context.Context, action, objectType, obje
 // registerGetSource registers the unified GetSource tool
 func (s *Server) registerGetSource() {
 	s.mcpServer.AddTool(mcp.NewTool("GetSource",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Unified tool for reading ABAP source code across different object types. Replaces GetProgram, GetClass, GetInterface, GetFunction, GetInclude, GetFunctionGroup, GetClassInclude."),
 		mcp.WithString("object_type",
 			mcp.Required(),

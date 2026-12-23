@@ -335,7 +335,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1422,7 +1422,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1451,7 +1451,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1476,7 +1476,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1532,7 +1532,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1612,7 +1612,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1637,7 +1637,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -1782,7 +1782,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -2284,7 +2284,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
@@ -2418,7 +2418,7 @@
   {
     "tool": {
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
