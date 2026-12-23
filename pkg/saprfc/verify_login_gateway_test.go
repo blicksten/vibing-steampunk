@@ -102,3 +102,32 @@ func TestVerifyLoginCauseWithoutReply(t *testing.T) {
 		})
 	}
 }
+
+// passwordRefusalReply is a synthetic reply in the shape of a live refusal: code
+// page 1100, the text of 00 152 without a message number, and 0x0450 (3 bytes)
+// after the code page. All other values are zero.
+const passwordRefusalReply = "06cb00000000000000000000000000000000000000000000000000000000000c0000000000000000434f4e56303030310000850000000000000001430000000000000000000000000000000000000007" +
+	"01010008010101010101000001010103000400000e0b01030106000b0000000000000000000000010601610001000161001600043131303000160450" +
+	"000300000004500007000f00000000000000000000000000000000070020002e00000000000000000000000000000000000000000000000000000000" +
+	"00000000000000000000000000000000000000200021000a0000000000000000000000210018000e000000000000000000000000000000180008000d" +
+	"000000000000000000000000000008001100010000110013000400000000001300120004000000000012000600130000000000000000000000000000" +
+	"0000000000000601300008000000000000000001300500000005000402002c4e616d65206f722070617373776f726420697320696e636f7272656374" +
+	"2028726570656174206c6f676f6e290402ffff0000ffff"
+
+// The whole way from a gateway's reply to the reason, through open-rfc-go.
+func TestVerifyLoginPasswordRefusalFromGateway(t *testing.T) {
+	record, err := hex.DecodeString(passwordRefusalReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := verifyParams()
+	p.Host, p.Port = "127.0.0.1", fakeLogonGateway(t, func(conn net.Conn) {
+		writeRecord(conn, record)
+		_, _ = io.Copy(io.Discard, conn)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if got := VerifyLogin(ctx, p); got != (VerifyResult{Reason: reasonCredentials}) {
+		t.Errorf("got %+v, want reason %q only", got, reasonCredentials)
+	}
+}
