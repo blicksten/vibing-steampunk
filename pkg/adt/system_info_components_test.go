@@ -32,6 +32,8 @@ func TestGetInstalledComponentsAtomFeed(t *testing.T) {
   <atom:entry><atom:id>ZDEMO</atom:id><atom:title>100;n/a;0000;Demo; with a semicolon</atom:title></atom:entry>
   <atom:entry><atom:id>ZSHORT</atom:id><atom:title>200</atom:title></atom:entry>
   <atom:entry><atom:id>ZTWO</atom:id><atom:title>300;SP02</atom:title></atom:entry>
+  <atom:entry><atom:id>ST-A%2fPI</atom:id><atom:title>01T_731;SAPKITAB9W;0000;Servicetools</atom:title></atom:entry>
+  <atom:entry><atom:id>Z%ZZ</atom:id><atom:title>400</atom:title></atom:entry>
 </atom:feed>`
 	got, err := componentsClient(t, body).GetInstalledComponents(context.Background())
 	if err != nil {
@@ -42,6 +44,8 @@ func TestGetInstalledComponentsAtomFeed(t *testing.T) {
 		{Name: "ZDEMO", Release: "100", SupportPack: "", Description: "Demo; with a semicolon"},
 		{Name: "ZSHORT", Release: "200"},
 		{Name: "ZTWO", Release: "300", SupportPack: "SP02"},
+		{Name: "ST-A/PI", Release: "01T_731", SupportPack: "SAPKITAB9W", Description: "Servicetools"},
+		{Name: "Z%ZZ", Release: "400"}, // not an encoding: kept as sent
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v", got, want)

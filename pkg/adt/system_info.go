@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -234,7 +235,12 @@ func (c *Client) GetInstalledComponents(ctx context.Context) ([]InstalledCompone
 	case "feed":
 		result := make([]InstalledComponent, len(root.Entries))
 		for i, e := range root.Entries {
-			result[i] = componentFromTitle(strings.TrimSpace(e.ID), e.Title)
+			// The ID is percent-encoded: ST-A%2fPI.
+			name := strings.TrimSpace(e.ID)
+			if decoded, err := url.PathUnescape(name); err == nil {
+				name = decoded
+			}
+			result[i] = componentFromTitle(name, e.Title)
 		}
 		return result, nil
 	default:
