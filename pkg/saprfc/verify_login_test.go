@@ -98,20 +98,27 @@ func TestVerifyLoginPinMismatchRefusedBeforeDial(t *testing.T) {
 	}
 }
 
-// logonRejected builds the error rfc.Open returns when LogonAndPing fails:
-// ErrLogonRejected wrapping the flattened client.ErrSession text.
-func logonRejected(text string) error {
-	return fmt.Errorf("%w: %v", rfc.ErrLogonRejected,
-		fmt.Errorf("client: cpic session: SAP rejected logon: %s", text))
+// logonRejected is the error rfc.Open returns when SAP refuses the logon and
+// states only a text, as kernel 753 does.
+func logonRejected(text string) error { return &rfc.LogonError{Text: text} }
+
+// sapMessage is the same for a reply that states a message class and number.
+func sapMessage(class, number, text string) error {
+	return &rfc.LogonError{MessageClass: class, MessageType: "E", MessageNumber: number, Text: text}
 }
 
 func TestVerifyLoginPasswordRefusalIsCredentials(t *testing.T) {
-	for _, text := range []string{
-		"Name or password is incorrect (repeat logon)", // message 00 152
-		"Name or password is incorrect",
+	for name, err := range map[string]error{
+		"text of 00 152":                logonRejected("Name or password is incorrect (repeat logon)"),
+		"short text":                    logonRejected("Name or password is incorrect"),
+		"text padded with blanks":       logonRejected("Name or password is incorrect (repeat logon)   "),
+		"number without text":           sapMessage("00", "152", ""),
+		"number with a German text":     sapMessage("00", "152", "Name oder Kennwort ist nicht korrekt"),
+		"number, class padded":          sapMessage("00  ", "152", ""),
+		"wrapped by an additional text": fmt.Errorf("acquire: %w", sapMessage("00", "152", "")),
 	} {
-		t.Run(text, func(t *testing.T) {
-			n := fakeVerify(t, logonRejected(text), "A4H")
+		t.Run(name, func(t *testing.T) {
+			n := fakeVerify(t, err, "A4H")
 			p := verifyParams()
 			p.Language = "D" // VerifyLogin must still log on in English
 			got := VerifyLogin(context.Background(), p)
@@ -129,25 +136,44 @@ func TestVerifyLoginPasswordRefusalIsCredentials(t *testing.T) {
 // Any dial failure other than the exact English password refusal or a
 // transport error before the logon gives unknown.
 func TestVerifyLoginOtherDialErrorsAreUnknown(t *testing.T) {
+	const refusalText = "Name or password is incorrect (repeat logon)"
 	for _, tc := range []struct {
-		name string
-		err  error
+		name   string
+		err    error
+		detail string // part of Detail; "" means no detail
 	}{
-		{"German text", logonRejected("Name oder Kennwort ist nicht richtig")},
-		{"locked user", logonRejected("User is locked. Please notify the person responsible")},
-		{"text with another suffix", logonRejected("Name or password is incorrect (user locked)")},
-		{"lower case", logonRejected("name or password is incorrect")},
-		{"no text", fmt.Errorf("%w: client: cpic session: SAP rejected the initial CPIC logon", rfc.ErrLogonRejected)},
-		{"text without ErrLogonRejected", fmt.Errorf("client: cpic session: SAP rejected logon: Name or password is incorrect")},
-		{"context during logon", fmt.Errorf("%w: %v", rfc.ErrLogonRejected, context.DeadlineExceeded)},
-		{"bare context error", context.DeadlineExceeded},
-		{"canceled", context.Canceled},
-		{"pool timeout", fmt.Errorf("%w: acquire", rfc.ErrPoolExhausted)},
-		{"protocol", fmt.Errorf("%w: Host and User are required", rfc.ErrProtocol)},
+		{"German text", logonRejected("Name oder Kennwort ist nicht richtig"), "without a message number"},
+		{"locked user", logonRejected("User is locked. Please notify the person responsible"), "without a message number"},
+		{"text with another suffix", logonRejected("Name or password is incorrect (user locked)"), "without a message number"},
+		{"lower case", logonRejected("name or password is incorrect"), "without a message number"},
+		{"no text", &rfc.LogonError{}, "text of 0 bytes"},
+		{"locked user by number", sapMessage("00", "158", ""), "message 00 158"},
+		{"another number beats the text", sapMessage("00", "158", refusalText), "message 00 158"},
+		{"same number of another class", sapMessage("ZZ", "152", refusalText), "message ZZ 152"},
+		{"class without number", sapMessage("00", "", refusalText), "class of 2 bytes, number of 0 bytes"},
+		{"class in a namespace", sapMessage("/DEMO/MSG_1", "001", ""), "message /DEMO/MSG_1 001"},
+		{"class too long", sapMessage(strings.Repeat("A", 21), "001", ""), "class of 21 bytes, number of 3 bytes"},
+		{"class with other characters", sapMessage("Name x", "001", ""), "class of 6 bytes, number of 3 bytes"},
+		{"class with a line break inside", sapMessage("Z\nZ", "001", ""), "class of 3 bytes, number of 3 bytes"},
+		{"number not digits", sapMessage("00", "1x2", ""), "class of 2 bytes, number of 3 bytes"},
+		{"not decoded", &rfc.LogonError{UndecodedRule: "error-preamble", UndecodedShape: "0x0103/4 0x0402/88"}, "(rule error-preamble): 0x0103/4 0x0402/88"},
+		{"refusal without a reply", fmt.Errorf("%w: %s", rfc.ErrLogonRejected, refusalText), ""},
+		{"context during logon", fmt.Errorf("%w: %v", rfc.ErrLogonRejected, context.DeadlineExceeded), ""},
+		{"bare context error", context.DeadlineExceeded, ""},
+		{"canceled", context.Canceled, ""},
+		{"pool timeout", fmt.Errorf("%w: acquire", rfc.ErrPoolExhausted), ""},
+		{"protocol", fmt.Errorf("%w: Host and User are required", rfc.ErrProtocol), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := fakeVerify(t, tc.err, "A4H")
 			got := VerifyLogin(context.Background(), verifyParams())
+			if (tc.detail == "") != (got.Detail == "") || !strings.Contains(got.Detail, tc.detail) {
+				t.Errorf("detail = %q, want it to contain %q", got.Detail, tc.detail)
+			}
+			if raw, err := json.Marshal(got); err != nil || string(raw) != `{"reason":"unknown"}` {
+				t.Errorf("answer = %s (%v), want only the reason", raw, err)
+			}
+			got.Detail = ""
 			if got != (VerifyResult{Reason: reasonUnknown}) {
 				t.Errorf("got %+v, want reason %q only", got, reasonUnknown)
 			}

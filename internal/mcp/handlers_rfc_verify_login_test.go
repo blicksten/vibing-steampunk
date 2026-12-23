@@ -395,17 +395,9 @@ func TestVerifyLogin_NoOrdinaryRFCCredentialsStillDials(t *testing.T) {
 	})
 }
 
-// A logon check through the MCP SAP tool, with VSP_DEBUG=true, never shows the
-// password: neither in the JSON-RPC response nor on stderr (os.Stderr and the
-// log package). The check is real: it dials the fake gateway once.
-func TestVerifyLogin_PasswordNeverInResultOrStderr(t *testing.T) {
-	const password = "Fake-Pw-7Q2xZ9-verify-login"
-	t.Setenv("VSP_DEBUG", "true")
-	s := rfcTestServer(t, false)
-	s.config.StartupEnviron = []string{"SAP_USER=TESTUSER", "SAP_PASSWORD=" + password, "SAP_CLIENT=001", "SAP_URL=http://127.0.0.1:1"}
-	port, dials := fakeGateway(t)
-	rfcParams(t, port, nil)
-
+// captureStderr returns what run writes to os.Stderr and the log package.
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -418,13 +410,62 @@ func TestVerifyLogin_PasswordNeverInResultOrStderr(t *testing.T) {
 		data, _ := io.ReadAll(r)
 		captured <- data
 	}()
-	raw := s.mcpServer.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call",
-		"params":{"name":"SAP","arguments":{"action":"rfc","params":{"op":"info","verify_login":true}}}}`))
+	run()
 	os.Stderr = origStderr
 	log.SetOutput(origLog)
 	_ = w.Close()
 	stderr := <-captured
 	_ = r.Close()
+	return string(stderr)
+}
+
+// The detail of an unknown refusal is one line on stderr and never in the
+// answer; without a detail nothing is written.
+func TestVerifyLogin_DetailOnStderrOnly(t *testing.T) {
+	for _, tc := range []struct{ name, detail, want string }{
+		{"detail", "SAP refused the logon with message 00 158", "[RFC] logon check: SAP refused the logon with message 00 158\n"},
+		{"no detail", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := rfcTestServer(t, false)
+			s.config.StartupEnviron = verifyLoginStartup
+			writeOwnEntry(t, "http://127.0.0.1:1", "001", 3399, "")
+			orig := verifyLogin
+			verifyLogin = func(context.Context, saprfc.Params) saprfc.VerifyResult {
+				return saprfc.VerifyResult{Reason: "unknown", Detail: tc.detail}
+			}
+			t.Cleanup(func() { verifyLogin = orig })
+
+			var res *mcp.CallToolResult
+			stderr := captureStderr(t, func() {
+				res, _, _ = s.routeRFCAction(context.Background(), "rfc", "", "", map[string]any{"op": "info", "verify_login": true})
+			})
+			if stderr != tc.want {
+				t.Errorf("stderr = %q, want %q", stderr, tc.want)
+			}
+			if got := toolResultText(t, res); got != `{"reason":"unknown"}` {
+				t.Errorf("text = %s, want only the reason", got)
+			}
+		})
+	}
+}
+
+// A logon check through the MCP SAP tool, with VSP_DEBUG=true, never shows the
+// password: neither in the JSON-RPC response nor on stderr (os.Stderr and the
+// log package). The check is real: it dials the fake gateway once.
+func TestVerifyLogin_PasswordNeverInResultOrStderr(t *testing.T) {
+	const password = "Fake-Pw-7Q2xZ9-verify-login"
+	t.Setenv("VSP_DEBUG", "true")
+	s := rfcTestServer(t, false)
+	s.config.StartupEnviron = []string{"SAP_USER=TESTUSER", "SAP_PASSWORD=" + password, "SAP_CLIENT=001", "SAP_URL=http://127.0.0.1:1"}
+	port, dials := fakeGateway(t)
+	rfcParams(t, port, nil)
+
+	var raw any
+	stderr := captureStderr(t, func() {
+		raw = s.mcpServer.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call",
+			"params":{"name":"SAP","arguments":{"action":"rfc","params":{"op":"info","verify_login":true}}}}`))
+	})
 
 	response, err := json.Marshal(raw)
 	if err != nil {
@@ -441,7 +482,7 @@ func TestVerifyLogin_PasswordNeverInResultOrStderr(t *testing.T) {
 		if strings.Contains(string(response), secret) {
 			t.Error("the password is in the JSON-RPC response")
 		}
-		if strings.Contains(string(stderr), secret) {
+		if strings.Contains(stderr, secret) {
 			t.Error("the password is on stderr")
 		}
 	}

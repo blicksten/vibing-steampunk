@@ -339,7 +339,11 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 	if err != nil {
 		return notStarted
 	}
-	return verifyLoginResult(verifyLogin(ctx, p))
+	r := verifyLogin(ctx, p)
+	if r.Detail != "" {
+		fmt.Fprintf(os.Stderr, "[RFC] logon check: %s\n", r.Detail)
+	}
+	return verifyLoginResult(r)
 }
 
 // verifyLogin is saprfc.VerifyLogin, a variable so a test can see the
