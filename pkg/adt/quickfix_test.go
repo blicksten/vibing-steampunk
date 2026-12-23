@@ -9,17 +9,10 @@ import (
 	"testing"
 )
 
-const quickfixTestXML = `<?xml version="1.0" encoding="UTF-8"?>
-<evaluationResults>
-  <evaluationResult uri="/sap/bc/adt/quickfixes/proposals/demo1">
-    <id>DEMO_FIX_1</id>
-    <description>Declare variable LV_DEMO</description>
-  </evaluationResult>
-  <evaluationResult uri="/sap/bc/adt/quickfixes/proposals/demo2">
-    <id>DEMO_FIX_2</id>
-    <description>Create method DEMO</description>
-  </evaluationResult>
-</evaluationResults>`
+// quickfixTestXML is a reply of SAP_BASIS 750 for a local variable, with a second
+// result added that has no description.
+const quickfixTestXML = `<?xml version="1.0" encoding="utf-8"?><qf:evaluationResults xmlns:qf="http://www.sap.com/adt/quickfixes"><evaluationResult><adtcore:objectReference adtcore:uri="/sap/bc/adt/quickfixes/proposals/providers/refactoring/quickfixes/qf_rename" adtcore:type="rename_quickfix" adtcore:name="Rename 'num'" adtcore:description="&lt;p&gt;Renames &lt;b&gt;num&lt;/b&gt; and adjusts all occurrences of &lt;b&gt;num&lt;/b&gt; in the current source unit.&lt;/p&gt;&lt;p&gt;If &lt;b&gt;num&lt;/b&gt; is also used in other source units, the rename wizard will be opened.&lt;/p&gt;" xmlns:adtcore="http://www.sap.com/adt/core"/></evaluationResult>
+<evaluationResult><adtcore:objectReference adtcore:uri="/sap/bc/adt/quickfixes/proposals/demo2" adtcore:type="demo" adtcore:name="Create method DEMO" xmlns:adtcore="http://www.sap.com/adt/core"/></evaluationResult></qf:evaluationResults>`
 
 const quickfixTestObjectURI = "/sap/bc/adt/programs/programs/zdemo/source/main#start=5,10"
 
@@ -131,8 +124,13 @@ func TestGetQuickFixProposals_Parse(t *testing.T) {
 		t.Fatalf("Count = %d, len(Proposals) = %d, want 2 and 2", result.Count, len(result.Proposals))
 	}
 	want := []QuickFixProposal{
-		{ID: "DEMO_FIX_1", Description: "Declare variable LV_DEMO", URI: "/sap/bc/adt/quickfixes/proposals/demo1"},
-		{ID: "DEMO_FIX_2", Description: "Create method DEMO", URI: "/sap/bc/adt/quickfixes/proposals/demo2"},
+		{
+			Name: "Rename 'num'",
+			Description: "<p>Renames <b>num</b> and adjusts all occurrences of <b>num</b> in the current source unit.</p>" +
+				"<p>If <b>num</b> is also used in other source units, the rename wizard will be opened.</p>",
+			URI: "/sap/bc/adt/quickfixes/proposals/providers/refactoring/quickfixes/qf_rename",
+		},
+		{Name: "Create method DEMO", URI: "/sap/bc/adt/quickfixes/proposals/demo2"},
 	}
 	for i, w := range want {
 		if result.Proposals[i] != w {
@@ -160,15 +158,23 @@ func TestGetQuickFixProposals_EmptyIsEmptyList(t *testing.T) {
 	}
 }
 
+// A reply that cannot be read is an error, never a list of blank proposals.
 func TestGetQuickFixProposals_XMLError(t *testing.T) {
-	client, _ := newQuickFixTestClient(t, SafetyConfig{}, "<evaluationResults><evaluationResult>")
+	for name, body := range map[string]string{
+		"cut short":    "<evaluationResults><evaluationResult>",
+		"no reference": "<evaluationResults><evaluationResult><id>X</id></evaluationResult></evaluationResults>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _ := newQuickFixTestClient(t, SafetyConfig{}, body)
 
-	result, err := client.GetQuickFixProposals(context.Background(), quickfixTestObjectURI, "")
-	if err == nil {
-		t.Fatalf("expected an XML parse error, got result %+v", result)
-	}
-	if result != nil {
-		t.Errorf("result = %+v, want nil on error", result)
+			result, err := client.GetQuickFixProposals(context.Background(), quickfixTestObjectURI, "")
+			if err == nil {
+				t.Fatalf("expected an XML parse error, got result %+v", result)
+			}
+			if result != nil {
+				t.Errorf("result = %+v, want nil on error", result)
+			}
+		})
 	}
 }
 
