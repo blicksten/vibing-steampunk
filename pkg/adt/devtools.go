@@ -216,10 +216,11 @@ func (c *Client) Activate(ctx context.Context, objectURL string, objectName stri
 	return c.activateWithInactiveParts(ctx, objectURL, objectName, result)
 }
 
-// refusedWithoutReason is a refusal with nothing in it: no message, no
-// inactive dependency named.
+// refusedWithoutReason is a refusal without a message. It may name inactive
+// objects: in a transportable package SAP answers the activation of a class
+// with the list of what is to be activated together, and activates nothing.
 func refusedWithoutReason(r *ActivationResult) bool {
-	return r != nil && !r.Success && len(r.Messages) == 0 && len(r.Inactive) == 0
+	return r != nil && !r.Success && len(r.Messages) == 0
 }
 
 // activateWithInactiveParts handles the refusal SAP gives when the object
@@ -236,6 +237,11 @@ func (c *Client) activateWithInactiveParts(ctx context.Context, objectURL, objec
 		return refused, nil
 	}
 	parts := inactivePartsOf(objectURL, c.config.Username, records)
+	if len(parts) == 0 && len(refused.Inactive) > 0 {
+		// SAP named inactive objects, but none of them is an own part of this
+		// object: its refusal stands as it is.
+		return refused, nil
+	}
 	if len(parts) == 0 {
 		// Nothing of the object is inactive: SAP refused because there was
 		// nothing to do. Calling that "still inactive" sends the caller off to
@@ -426,6 +432,12 @@ func parseActivationResult(data []byte) (*ActivationResult, error) {
 	for _, entry := range entries {
 		if entry.Object != nil {
 			result.Success = false
+			// The request entry carries an empty <ioc:object/> next to its
+			// <ioc:transport>. It names nothing to activate, so it is not listed,
+			// but the answer is still a refusal.
+			if entry.Object.Ref.URI == "" && entry.Object.Ref.Name == "" {
+				continue
+			}
 			result.Inactive = append(result.Inactive, InactiveObject{
 				URI:       entry.Object.Ref.URI,
 				Type:      entry.Object.Ref.Type,

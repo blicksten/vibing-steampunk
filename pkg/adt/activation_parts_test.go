@@ -25,6 +25,32 @@ func TestInactivePartsOf(t *testing.T) {
 	}
 }
 
+// The first entry of a transportable package's answer is the request itself:
+// an empty <ioc:object/> beside a filled <ioc:transport>. It names nothing.
+func TestParseActivationResultSkipsRequestEntry(t *testing.T) {
+	const requestEntry = `<ioc:entry><ioc:object/><ioc:transport><ioc:ref adtcore:uri="/sap/bc/adt/cts/transportrequests/TR-EXAMPLE" adtcore:name="TR-EXAMPLE"/></ioc:transport></ioc:entry>`
+	const classEntry = `<ioc:entry><ioc:object><ioc:ref adtcore:uri="/sap/bc/adt/oo/classes/zcl_demo" adtcore:type="CLAS/OC" adtcore:name="ZCL_DEMO"/></ioc:object></ioc:entry>`
+	wrap := func(entries string) []byte {
+		return []byte(`<?xml version="1.0" encoding="utf-8"?><ioc:inactiveObjects xmlns:ioc="http://www.sap.com/abapxml/inactiveCtsObjects" xmlns:adtcore="http://www.sap.com/adt/core">` + entries + `</ioc:inactiveObjects>`)
+	}
+
+	res, err := parseActivationResult(wrap(requestEntry + classEntry))
+	if err != nil {
+		t.Fatalf("parseActivationResult: %v", err)
+	}
+	if res.Success || len(res.Inactive) != 1 || res.Inactive[0].Name != "ZCL_DEMO" {
+		t.Errorf("request and class: Success=%v inactive=%+v, want a refusal naming ZCL_DEMO only", res.Success, res.Inactive)
+	}
+
+	res, err = parseActivationResult(wrap(requestEntry))
+	if err != nil {
+		t.Fatalf("parseActivationResult: %v", err)
+	}
+	if res.Success || len(res.Inactive) != 0 {
+		t.Errorf("request alone: Success=%v inactive=%+v, want a refusal with no entries", res.Success, res.Inactive)
+	}
+}
+
 func TestRefusedWithoutReasonAndProblemLines(t *testing.T) {
 	if !refusedWithoutReason(&ActivationResult{}) {
 		t.Error("an empty refusal")
