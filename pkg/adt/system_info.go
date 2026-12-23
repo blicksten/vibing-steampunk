@@ -201,25 +201,67 @@ func (c *Client) GetInstalledComponents(ctx context.Context) ([]InstalledCompone
 		SupportPack string `xml:"supportPack,attr"`
 		Description string `xml:"description,attr"`
 	}
-	type componentsXML struct {
-		XMLName    xml.Name       `xml:"components"`
+	// SAP sends an Atom feed: one entry per component, the name in atom:id and
+	// "RELEASE;SUPPORT_PACKAGE;LEVEL;DESCRIPTION" in atom:title. The older
+	// <components> shape with attributes is still accepted.
+	type entryXML struct {
+		ID    string `xml:"id"`
+		Title string `xml:"title"`
+	}
+	type rootXML struct {
+		XMLName    xml.Name
 		Components []componentXML `xml:"component"`
+		Entries    []entryXML     `xml:"entry"`
 	}
 
-	var comps componentsXML
-	if err := xml.Unmarshal(resp.Body, &comps); err != nil {
+	var root rootXML
+	if err := xml.Unmarshal(resp.Body, &root); err != nil {
 		return nil, fmt.Errorf("parsing components: %w", err)
 	}
 
-	result := make([]InstalledComponent, len(comps.Components))
-	for i, c := range comps.Components {
-		result[i] = InstalledComponent{
-			Name:        c.Name,
-			Release:     c.Release,
-			SupportPack: c.SupportPack,
-			Description: c.Description,
+	switch root.XMLName.Local {
+	case "components":
+		result := make([]InstalledComponent, len(root.Components))
+		for i, c := range root.Components {
+			result[i] = InstalledComponent{
+				Name:        c.Name,
+				Release:     c.Release,
+				SupportPack: c.SupportPack,
+				Description: c.Description,
+			}
 		}
+		return result, nil
+	case "feed":
+		result := make([]InstalledComponent, len(root.Entries))
+		for i, e := range root.Entries {
+			result[i] = componentFromTitle(strings.TrimSpace(e.ID), e.Title)
+		}
+		return result, nil
+	default:
+		return nil, fmt.Errorf("parsing components: unexpected root element %q", root.XMLName.Local)
 	}
+}
 
-	return result, nil
+// componentFromTitle splits an Atom title "RELEASE;SUPPORT_PACKAGE;LEVEL;DESCRIPTION"
+// into at most four fields, so a semicolon inside the description stays in it.
+// A title with fewer fields fills what is there. The level has no field in
+// InstalledComponent and is dropped; a support package of "n/a" means none.
+func componentFromTitle(name, title string) InstalledComponent {
+	parts := strings.SplitN(title, ";", 4)
+	field := func(i int) string {
+		if i < len(parts) {
+			return strings.TrimSpace(parts[i])
+		}
+		return ""
+	}
+	sp := field(1)
+	if strings.EqualFold(sp, "n/a") {
+		sp = ""
+	}
+	return InstalledComponent{
+		Name:        name,
+		Release:     field(0),
+		SupportPack: sp,
+		Description: field(3),
+	}
 }
