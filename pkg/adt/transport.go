@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -811,10 +812,7 @@ func transportFromTree(data []byte, number string) (*TransportDetails, error) {
 	toObjects := func(objs []ctsObject) []TransportObjectV2 {
 		var out []TransportObjectV2
 		for _, obj := range objs {
-			pos := 0
-			if obj.Position != "" {
-				fmt.Sscanf(obj.Position, "%d", &pos)
-			}
+			pos, _ := strconv.Atoi(obj.Position) // 0 when absent
 			out = append(out, TransportObjectV2{
 				PgmID:    obj.PgmID,
 				Type:     obj.Type,
