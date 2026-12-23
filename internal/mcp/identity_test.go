@@ -239,15 +239,16 @@ func TestPlainRFCInfoKeepsTheADTPreflight(t *testing.T) {
 // over basic auth) gives not_started: no further ADT request, nothing dialled.
 func TestVerifyLoginStoredRefusalNotStarted(t *testing.T) {
 	cases := []struct {
-		name string
-		fake func(t *testing.T) (*httptest.Server, func() []string)
+		name      string
+		fake      func(t *testing.T) (*httptest.Server, func() []string)
+		diagnosis string
 	}{
 		{"SID mismatch", func(t *testing.T) (*httptest.Server, func() []string) {
 			return identityFake(t, "B4H", "001", "DEVELOPER")
-		}},
+		}, `{"stage":"precheck","cause":"pin_mismatch"}`},
 		{"basic-auth 401", func(t *testing.T) (*httptest.Server, func() []string) {
 			return statusFake(t, http.StatusUnauthorized)
-		}},
+		}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -266,6 +267,7 @@ func TestVerifyLoginStoredRefusalNotStarted(t *testing.T) {
 			if !result.IsError || resultText(result) != `{"reason":"not_started"}` {
 				t.Errorf("result = %s (isError %v), want {\"reason\":\"not_started\"} as an error", resultText(result), result.IsError)
 			}
+			wantDiagnosis(t, result, tc.diagnosis)
 			if len(*got) != 0 {
 				t.Errorf("logon checks = %d, want 0", len(*got))
 			}

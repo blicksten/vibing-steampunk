@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,43 @@ func checkVerifyCounts(t *testing.T, n *verifyCounts, wantDials, wantInfos int) 
 	}
 }
 
+// checkUnknown checks an unknown result by its log line. A message is given
+// exactly when the detail is a class and a three-digit number.
+func checkUnknown(t *testing.T, got VerifyResult, line string) {
+	t.Helper()
+	if got.LogLine() != line {
+		t.Errorf("log line = %q, want %q", got.LogLine(), line)
+	}
+	message := ""
+	if m := regexp.MustCompile(`: ([A-Z0-9_/]+ \d{3})(,|$)`).FindStringSubmatch(line); m != nil {
+		message = m[1]
+	}
+	want := VerifyResult{Reason: reasonUnknown, Diagnosis: Diagnosis{got.Diagnosis.Stage, got.Diagnosis.Cause, message}, Detail: got.Detail}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// A missing host, user, client or password gives missing_settings, no dial.
+func TestVerifyLoginMissingSettings(t *testing.T) {
+	for name, clear := range map[string]func(*Params){
+		"host":     func(p *Params) { p.Host = "" },
+		"user":     func(p *Params) { p.User = "" },
+		"client":   func(p *Params) { p.Client = "" },
+		"password": func(p *Params) { p.Password = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := fakeVerify(t, nil, "A4H")
+			p := verifyParams()
+			clear(&p)
+			if got, want := VerifyLogin(context.Background(), p), NotStarted("precheck", "missing_settings"); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
+			}
+			checkVerifyCounts(t, n, 0, 0)
+		})
+	}
+}
+
 func TestVerifyLoginSuccessDialsOnceCallsOnceCloses(t *testing.T) {
 	n := fakeVerify(t, nil, " a4h ")
 	got := VerifyLogin(context.Background(), verifyParams())
@@ -73,8 +111,8 @@ func TestVerifyLoginSuccessDialsOnceCallsOnceCloses(t *testing.T) {
 func TestVerifyLoginTransportErrorIsNotStarted(t *testing.T) {
 	n := fakeVerify(t, fmt.Errorf("rfc: %w: dial tcp: refused", rfc.ErrTransport), "A4H")
 	got := VerifyLogin(context.Background(), verifyParams())
-	if got != (VerifyResult{Reason: reasonNotStarted}) {
-		t.Errorf("got %+v, want reason %q only", got, reasonNotStarted)
+	if want := NotStarted("connect", "connect_failed"); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 	checkVerifyCounts(t, n, 1, 0)
 }
@@ -90,8 +128,8 @@ func TestVerifyLoginPinMismatchRefusedBeforeDial(t *testing.T) {
 			p.User, p.Client = tc.user, tc.client
 			p.Expect = pin(t, "A4H.001/TESTUSER")
 			got := VerifyLogin(context.Background(), p)
-			if got != (VerifyResult{Reason: reasonNotStarted}) {
-				t.Errorf("got %+v, want reason %q only", got, reasonNotStarted)
+			if want := NotStarted("precheck", "pin_mismatch"); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
 			}
 			checkVerifyCounts(t, n, 0, 0)
 		})
@@ -168,15 +206,9 @@ func TestVerifyLoginOtherDialErrorsAreUnknown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			n := fakeVerify(t, tc.err, "A4H")
 			got := VerifyLogin(context.Background(), verifyParams())
-			if want := "stage=logon cause=" + tc.cause; got.Detail != want {
-				t.Errorf("detail = %q, want %q", got.Detail, want)
-			}
+			checkUnknown(t, got, "stage=logon cause="+tc.cause)
 			if raw, err := json.Marshal(got); err != nil || string(raw) != `{"reason":"unknown"}` {
 				t.Errorf("answer = %s (%v), want only the reason", raw, err)
-			}
-			got.Detail = ""
-			if got != (VerifyResult{Reason: reasonUnknown}) {
-				t.Errorf("got %+v, want reason %q only", got, reasonUnknown)
 			}
 			checkVerifyCounts(t, n, 1, 0)
 		})
@@ -208,9 +240,7 @@ func TestVerifyLoginSystemInfoErrorIsUnknown(t *testing.T) {
 				return "", tc.err
 			}
 			got := VerifyLogin(context.Background(), verifyParams())
-			if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=" + tc.cause}); got != want {
-				t.Errorf("got %+v, want %+v", got, want)
-			}
+			checkUnknown(t, got, "stage=system_info cause="+tc.cause)
 			checkVerifyCounts(t, n, 1, 1)
 		})
 	}
@@ -221,9 +251,7 @@ func TestVerifyLoginUnusableSIDIsUnknown(t *testing.T) {
 		t.Run(fmt.Sprintf("%q", sid), func(t *testing.T) {
 			n := fakeVerify(t, nil, sid)
 			got := VerifyLogin(context.Background(), verifyParams())
-			if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=no_system_id"}); got != want {
-				t.Errorf("got %+v, want %+v", got, want)
-			}
+			checkUnknown(t, got, "stage=system_info cause=no_system_id")
 			checkVerifyCounts(t, n, 1, 1)
 		})
 	}
@@ -280,8 +308,6 @@ func TestVerifyLoginPinSIDMismatchAfterLogonIsUnknown(t *testing.T) {
 	p := verifyParams()
 	p.Expect = pin(t, "A4H.001/TESTUSER")
 	got := VerifyLogin(context.Background(), p)
-	if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=system_info cause=system_mismatch"}); got != want {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
+	checkUnknown(t, got, "stage=system_info cause=system_mismatch")
 	checkVerifyCounts(t, n, 1, 1)
 }

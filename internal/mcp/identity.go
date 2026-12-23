@@ -42,7 +42,11 @@ func (s *Server) identityRefusal(ctx context.Context, req mcp.CallToolRequest) *
 			// pin already holds, and a stored refusal stops it before dialling.
 			if isVerifyLoginCall(action, getObject(req.GetArguments(), "params")) {
 				if _, _, refused := s.adtClient.IdentityStatus(); refused != nil {
-					return verifyLoginResult(saprfc.VerifyResult{Reason: verifyLoginNotStarted})
+					cause := "" // an ADT 401 has no cause of its own
+					if adt.IsIdentityMismatch(refused) {
+						cause = saprfc.CausePinMismatch
+					}
+					return verifyLoginResult(saprfc.NotStarted(saprfc.StagePrecheck, cause))
 				}
 				return nil
 			}

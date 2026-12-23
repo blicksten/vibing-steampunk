@@ -253,9 +253,6 @@ func (s *Server) routeRFCAction(ctx context.Context, action, objectType, objectN
 	return nil, true, fmt.Errorf("unknown rfc op %q (info, ping, probe, describe, call, search, read_table, source, run, job)", op)
 }
 
-// verifyLoginNotStarted is the reason given when no credentials reached SAP.
-const verifyLoginNotStarted = "not_started"
-
 // isVerifyLoginCall reports whether SAP(action, params) asks for a logon
 // check: action "rfc", params.op exactly the string "info" and
 // params.verify_login the boolean true. Anything else, "INFO", " info ", a
@@ -280,10 +277,12 @@ func isVerifyLoginCall(action string, params map[string]any) bool {
 // this server's client, and SAP_URL, when set, its URL; otherwise nothing is
 // dialled.
 func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *mcp.CallToolResult {
-	notStarted := verifyLoginResult(saprfc.VerifyResult{Reason: verifyLoginNotStarted})
+	notStarted := func(cause string) *mcp.CallToolResult {
+		return verifyLoginResult(saprfc.NotStarted(saprfc.StagePrecheck, cause))
+	}
 	for _, key := range []string{"host", "sysnr", "port", "user"} {
 		if _, ok := params[key]; ok {
-			return notStarted
+			return notStarted(saprfc.CauseSettingsMismatch)
 		}
 	}
 
@@ -291,17 +290,17 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 	user, password := startupEnv(env, "SAP_USER"), startupEnv(env, "SAP_PASSWORD")
 	client := strings.TrimSpace(startupEnv(env, "SAP_CLIENT"))
 	if user == "" || password == "" || client == "" {
-		return notStarted
+		return notStarted(saprfc.CauseMissingSettings)
 	}
 	ownClient := strings.TrimSpace(s.config.Client)
 	if ownClient == "" {
 		ownClient = defaultSAPClient
 	}
 	if client != ownClient {
-		return notStarted
+		return notStarted(saprfc.CauseSettingsMismatch)
 	}
 	if url := startupEnv(env, "SAP_URL"); url != "" && !sameSystem(url, client, s.config.BaseURL, ownClient) {
-		return notStarted
+		return notStarted(saprfc.CauseSettingsMismatch)
 	}
 
 	// The own system's gateway address only; every other credential field
@@ -319,12 +318,12 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 	// password is not sent to one guessed from the URL.
 	cfg, _, err := config.LoadSystems()
 	if err != nil {
-		return notStarted
+		return notStarted(saprfc.CauseConfigUnreadable)
 	}
 	if cfg != nil {
 		_, sys, ok, oerr := s.ownSystem(cfg)
 		if oerr != nil {
-			return notStarted
+			return notStarted(saprfc.CauseSettingsMismatch)
 		}
 		if ok {
 			in.RFCHost, in.RFCSysnr, in.RFCPort = sys.RFCHost, sys.RFCSysnr, sys.RFCPort
@@ -337,11 +336,11 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 	}
 	p, err := saprfc.Resolve(in)
 	if err != nil {
-		return notStarted
+		return notStarted(saprfc.CauseMissingSettings)
 	}
 	r := verifyLogin(ctx, p)
-	if r.Detail != "" {
-		fmt.Fprintf(os.Stderr, "[RFC] logon check: %s\n", r.Detail)
+	if line := r.LogLine(); line != "" {
+		fmt.Fprintf(os.Stderr, "[RFC] logon check: %s\n", line)
 	}
 	return verifyLoginResult(r)
 }
@@ -363,7 +362,8 @@ func startupEnv(env []string, key string) string {
 }
 
 // verifyLoginResult is the logon check's answer: one text block of compact
-// JSON, an error result unless the logon was verified.
+// JSON, an error result unless the logon was verified. The text alone gives the
+// outcome; structuredContent only says why it is unknown or not_started.
 func verifyLoginResult(r saprfc.VerifyResult) *mcp.CallToolResult {
 	data, err := json.Marshal(r)
 	if err != nil {
@@ -371,6 +371,9 @@ func verifyLoginResult(r saprfc.VerifyResult) *mcp.CallToolResult {
 	}
 	result := mcp.NewToolResultText(string(data))
 	result.IsError = !r.Verified
+	if r.Diagnosis.Cause != "" {
+		result.StructuredContent = r.Diagnosis
+	}
 	return result
 }
 

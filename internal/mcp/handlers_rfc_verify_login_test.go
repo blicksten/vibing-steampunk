@@ -17,6 +17,23 @@ import (
 	"github.com/oisee/vibing-steampunk/pkg/saprfc"
 )
 
+// wantDiagnosis checks structuredContent as it goes over the wire: want is its
+// JSON, "" for none.
+func wantDiagnosis(t *testing.T, res *mcp.CallToolResult, want string) {
+	t.Helper()
+	got := ""
+	if res.StructuredContent != nil {
+		data, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = string(data)
+	}
+	if got != want {
+		t.Errorf("structuredContent = %s, want %s", got, want)
+	}
+}
+
 // Only action "rfc" with op exactly "info" and verify_login the boolean true
 // is a logon check; every near miss takes the ordinary RFC route.
 func TestIsVerifyLoginCall(t *testing.T) {
@@ -126,6 +143,7 @@ func TestVerifyLogin_DestinationParamRefusedBeforeDial(t *testing.T) {
 			if got := toolResultText(t, res); got != `{"reason":"not_started"}` {
 				t.Errorf("text = %s, want {\"reason\":\"not_started\"}", got)
 			}
+			wantDiagnosis(t, res, `{"stage":"precheck","cause":"settings_mismatch"}`)
 			if n := dials(); n != 0 {
 				t.Errorf("gateway dialled %d times, want 0", n)
 			}
@@ -143,12 +161,13 @@ func TestVerifyLogin_StartupEnvironOnly(t *testing.T) {
 		environ []string
 		live    map[string]string
 		want    int64
+		cause   string
 	}{
-		{"complete", full, nil, 1},
-		{"no SAP_CLIENT", full[:2], nil, 0},
-		{"SAP_CLIENT only from .env", full[:2], map[string]string{"SAP_CLIENT": "001"}, 0},
-		{"other client", []string{full[0], full[1], "SAP_CLIENT=002"}, nil, 0},
-		{"other URL", []string{full[0], full[1], full[2], "SAP_URL=http://other.example:1"}, nil, 0},
+		{"complete", full, nil, 1, ""},
+		{"no SAP_CLIENT", full[:2], nil, 0, "missing_settings"},
+		{"SAP_CLIENT only from .env", full[:2], map[string]string{"SAP_CLIENT": "001"}, 0, "missing_settings"},
+		{"other client", []string{full[0], full[1], "SAP_CLIENT=002"}, nil, 0, "settings_mismatch"},
+		{"other URL", []string{full[0], full[1], full[2], "SAP_URL=http://other.example:1"}, nil, 0, "settings_mismatch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,6 +190,7 @@ func TestVerifyLogin_StartupEnvironOnly(t *testing.T) {
 				if got := toolResultText(t, res); got != `{"reason":"not_started"}` {
 					t.Errorf("text = %s, want not_started", got)
 				}
+				wantDiagnosis(t, res, `{"stage":"precheck","cause":"`+tc.cause+`"}`)
 			}
 		})
 	}
@@ -274,6 +294,7 @@ func TestVerifyLogin_DotEnvNeverFillsAMissingValue(t *testing.T) {
 			if got := toolResultText(t, res); got != `{"reason":"not_started"}` {
 				t.Errorf("text = %s, want not_started", got)
 			}
+			wantDiagnosis(t, res, `{"stage":"precheck","cause":"missing_settings"}`)
 			if n := dials(); n != 0 {
 				t.Errorf("gateway dialled %d times, want 0", n)
 			}
@@ -315,6 +336,7 @@ func TestVerifyLogin_ConflictWithConfigOrEntryNotStarted(t *testing.T) {
 			if got := toolResultText(t, res); got != `{"reason":"not_started"}` {
 				t.Errorf("text = %s, want not_started", got)
 			}
+			wantDiagnosis(t, res, `{"stage":"precheck","cause":"settings_mismatch"}`)
 			if n := dials(); n != 0 {
 				t.Errorf("gateway dialled %d times, want 0", n)
 			}
@@ -331,10 +353,11 @@ func TestVerifyLogin_NoGuessedGateway(t *testing.T) {
 		vspJSON      string
 		transportCmd []string
 		want         int
+		diagnosis    string
 	}{
-		{"broken .vsp.json", `{"systems": {`, nil, 0},
-		{"transport command without rfc_host", "", []string{"helper"}, 0},
-		{"no .vsp.json", "", nil, 1},
+		{"broken .vsp.json", `{"systems": {`, nil, 0, `{"stage":"precheck","cause":"config_unreadable"}`},
+		{"transport command without rfc_host", "", []string{"helper"}, 0, `{"stage":"precheck","cause":"missing_settings"}`},
+		{"no .vsp.json", "", nil, 1, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,6 +381,7 @@ func TestVerifyLogin_NoGuessedGateway(t *testing.T) {
 			if text := toolResultText(t, res); tc.want == 0 && text != `{"reason":"not_started"}` {
 				t.Errorf("text = %s, want not_started", text)
 			}
+			wantDiagnosis(t, res, tc.diagnosis)
 		})
 	}
 }
@@ -419,12 +443,18 @@ func captureStderr(t *testing.T, run func()) string {
 	return string(stderr)
 }
 
-// The detail of an unknown refusal is one line on stderr and never in the
-// answer; without a detail nothing is written.
-func TestVerifyLogin_DetailOnStderrOnly(t *testing.T) {
-	for _, tc := range []struct{ name, detail, want string }{
-		{"detail", "stage=logon cause=sap_message: 00 158", "[RFC] logon check: stage=logon cause=sap_message: 00 158\n"},
-		{"no detail", "", ""},
+// An unknown result writes one line to stderr; its detail is not in the answer.
+// Any other result writes nothing.
+func TestVerifyLogin_LogLineForUnknownOnly(t *testing.T) {
+	undecoded := saprfc.VerifyResult{Reason: "unknown", Diagnosis: saprfc.Diagnosis{Stage: "logon", Cause: "undecoded_reply"}, Detail: "rule x, fields 0x0402/44"}
+	for _, tc := range []struct {
+		name       string
+		outcome    saprfc.VerifyResult
+		want, diag string
+	}{
+		{"unknown", undecoded, "[RFC] logon check: stage=logon cause=undecoded_reply: rule x, fields 0x0402/44\n", `{"stage":"logon","cause":"undecoded_reply"}`},
+		{"not_started", saprfc.NotStarted("connect", "connect_failed"), "", `{"stage":"connect","cause":"connect_failed"}`},
+		{"credentials", saprfc.VerifyResult{Reason: "credentials"}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := rfcTestServer(t, false)
@@ -432,7 +462,7 @@ func TestVerifyLogin_DetailOnStderrOnly(t *testing.T) {
 			writeOwnEntry(t, "http://127.0.0.1:1", "001", 3399, "")
 			orig := verifyLogin
 			verifyLogin = func(context.Context, saprfc.Params) saprfc.VerifyResult {
-				return saprfc.VerifyResult{Reason: "unknown", Detail: tc.detail}
+				return tc.outcome
 			}
 			t.Cleanup(func() { verifyLogin = orig })
 
@@ -443,9 +473,10 @@ func TestVerifyLogin_DetailOnStderrOnly(t *testing.T) {
 			if stderr != tc.want {
 				t.Errorf("stderr = %q, want %q", stderr, tc.want)
 			}
-			if got := toolResultText(t, res); got != `{"reason":"unknown"}` {
-				t.Errorf("text = %s, want only the reason", got)
+			if got, want := toolResultText(t, res), `{"reason":"`+tc.outcome.Reason+`"}`; got != want {
+				t.Errorf("text = %s, want %s", got, want)
 			}
+			wantDiagnosis(t, res, tc.diag)
 		})
 	}
 }
@@ -567,12 +598,15 @@ func TestVerifyLogin_ResponseGolden(t *testing.T) {
 		outcome saprfc.VerifyResult
 		want    string
 		isError bool
+		diag    string
 	}{
 		{"verified", saprfc.VerifyResult{Verified: true, SystemID: "DEV", Client: "001", User: "TESTUSER"},
-			`{"verified":true,"systemId":"DEV","client":"001","user":"TESTUSER"}`, false},
-		{"not_started", saprfc.VerifyResult{Reason: "not_started"}, `{"reason":"not_started"}`, true},
-		{"credentials", saprfc.VerifyResult{Reason: "credentials"}, `{"reason":"credentials"}`, true},
-		{"unknown", saprfc.VerifyResult{Reason: "unknown"}, `{"reason":"unknown"}`, true},
+			`{"verified":true,"systemId":"DEV","client":"001","user":"TESTUSER"}`, false, ""},
+		{"not_started", saprfc.NotStarted("precheck", "unsupported_password_format"), `{"reason":"not_started"}`, true,
+			`{"stage":"precheck","cause":"unsupported_password_format"}`},
+		{"credentials", saprfc.VerifyResult{Reason: "credentials"}, `{"reason":"credentials"}`, true, ""},
+		{"unknown", saprfc.VerifyResult{Reason: "unknown", Diagnosis: saprfc.Diagnosis{Stage: "logon", Cause: "sap_message", Message: "00 158"}},
+			`{"reason":"unknown"}`, true, `{"stage":"logon","cause":"sap_message","message":"00 158"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -600,6 +634,7 @@ func TestVerifyLogin_ResponseGolden(t *testing.T) {
 			if res.IsError != tc.isError {
 				t.Errorf("IsError = %v, want %v", res.IsError, tc.isError)
 			}
+			wantDiagnosis(t, res, tc.diag)
 		})
 	}
 }

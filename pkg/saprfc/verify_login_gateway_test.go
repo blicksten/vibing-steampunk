@@ -113,9 +113,7 @@ func TestVerifyLoginCauseWithoutReply(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
 			defer cancel()
 			got := VerifyLogin(ctx, p)
-			if want := (VerifyResult{Reason: reasonUnknown, Detail: "stage=logon cause=" + tc.cause}); got != want {
-				t.Errorf("got %+v, want %+v", got, want)
-			}
+			checkUnknown(t, got, "stage=logon cause="+tc.cause)
 		})
 	}
 }
@@ -187,8 +185,8 @@ func TestVerifyLoginUnsendablePasswordIsNotStarted(t *testing.T) {
 				checkVerifyCounts(t, n, 1, 1)
 				return
 			}
-			if got != (VerifyResult{Reason: reasonNotStarted}) {
-				t.Errorf("got %+v, want reason %q only", got, reasonNotStarted)
+			if want := NotStarted("precheck", "unsupported_password_format"); got != want {
+				t.Errorf("got %+v, want %+v", got, want)
 			}
 			checkVerifyCounts(t, n, 0, 0)
 		})
