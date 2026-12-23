@@ -61,10 +61,11 @@ func (s *Server) ensureDebugWSClient(ctx context.Context) error {
 // the object and give the line you can see.
 
 func (s *Server) handleSetBreakpoint(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	sess, err := s.debugger(ctx)
+	sess, err := s.acquireDebugger(ctx)
 	if err != nil {
 		return newToolResultError(err.Error()), nil
 	}
+	defer s.releaseDebugSession(ctx, sess)
 
 	args := request.GetArguments()
 	kind, _ := args["kind"].(string)
@@ -83,7 +84,11 @@ func (s *Server) handleSetBreakpoint(ctx context.Context, request mcp.CallToolRe
 		if !ok || lineFloat <= 0 {
 			return newToolResultError("line is required and must be positive for line breakpoints"), nil
 		}
-		uri, err := sess.dbg.ResolveSourceURI(ctx, program)
+		var uri string
+		_, err := s.runDebugOp(ctx, sess, "SetBreakpoint", false, func(d *debugSession) (e error) {
+			uri, e = d.dbg.ResolveSourceURI(ctx, program)
+			return e
+		})
 		if err != nil {
 			return newToolResultError(err.Error()), nil
 		}
@@ -108,7 +113,11 @@ func (s *Server) handleSetBreakpoint(ctx context.Context, request mcp.CallToolRe
 		return newToolResultError(fmt.Sprintf("Invalid breakpoint kind: %s. Valid kinds: line, statement, exception", kind)), nil
 	}
 
-	bps, err := sess.dbg.ADTAdd(ctx, bp)
+	var bps []adt.Breakpoint
+	_, err = s.runDebugOp(ctx, sess, "SetBreakpoint", false, func(d *debugSession) (e error) {
+		bps, e = d.dbg.ADTAdd(ctx, bp)
+		return e
+	})
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("SetBreakpoint failed over %s: %v", sess.route, err)), nil
 	}
@@ -122,11 +131,16 @@ func (s *Server) handleSetBreakpoint(ctx context.Context, request mcp.CallToolRe
 }
 
 func (s *Server) handleGetBreakpoints(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	sess, err := s.debugger(ctx)
+	sess, err := s.acquireDebugger(ctx)
 	if err != nil {
 		return newToolResultError(err.Error()), nil
 	}
-	bps, err := sess.dbg.ADTBreakpoints(ctx)
+	defer s.releaseDebugSession(ctx, sess)
+	var bps []adt.Breakpoint
+	note, err := s.runDebugOp(ctx, sess, "GetBreakpoints", true, func(d *debugSession) (e error) {
+		bps, e = d.dbg.ADTBreakpoints(ctx)
+		return e
+	})
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("GetBreakpoints failed: %v", err)), nil
 	}
@@ -134,7 +148,8 @@ func (s *Server) handleGetBreakpoints(ctx context.Context, request mcp.CallToolR
 	// server registered, not everything the user has anywhere. Saying so is the
 	// difference between a useful answer and a misleading one.
 	return mcp.NewToolResultText(saprfc.FormatBreakpoints(bps) +
-		"\n(The set this session registered. ADT does not report breakpoints made by other clients.)"), nil
+		"\n(The set this session registered. ADT does not report breakpoints made by other clients.)" +
+		noteLine(note)), nil
 }
 
 func (s *Server) handleDeleteBreakpoint(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -142,21 +157,39 @@ func (s *Server) handleDeleteBreakpoint(ctx context.Context, request mcp.CallToo
 	if bpID == "" {
 		return newToolResultError("breakpoint_id is required (or 'all')"), nil
 	}
-	sess, err := s.debugger(ctx)
+	sess, err := s.acquireDebugger(ctx)
 	if err != nil {
 		return newToolResultError(err.Error()), nil
 	}
+	defer s.releaseDebugSession(ctx, sess)
 	if strings.EqualFold(bpID, "all") {
-		if err := sess.dbg.ADTClearBreakpoints(ctx); err != nil {
+		// Not replayed: the reopened session may be one another call opened,
+		// and the empty set would wipe the breakpoints set there.
+		note, err := s.runDebugOp(ctx, sess, "DeleteBreakpoint", false, func(d *debugSession) error {
+			return d.dbg.ADTClearBreakpoints(ctx)
+		})
+		if err != nil {
 			return newToolResultError(fmt.Sprintf("DeleteBreakpoint failed: %v", err)), nil
 		}
-		return mcp.NewToolResultText("All breakpoints registered by this session were removed."), nil
+		return mcp.NewToolResultText("All breakpoints registered by this session were removed." + noteLine(note)), nil
 	}
-	bps, err := sess.dbg.ADTDropBreakpoint(ctx, bpID)
+	var bps []adt.Breakpoint
+	_, err = s.runDebugOp(ctx, sess, "DeleteBreakpoint", false, func(d *debugSession) (e error) {
+		bps, e = d.dbg.ADTDropBreakpoint(ctx, bpID)
+		return e
+	})
 	if err != nil {
 		return newToolResultError(fmt.Sprintf("DeleteBreakpoint failed: %v", err)), nil
 	}
 	return mcp.NewToolResultText("Breakpoint removed. Remaining:\n\n" + saprfc.FormatBreakpoints(bps)), nil
+}
+
+// noteLine puts a note from runDebugOp on a line of its own, or nothing.
+func noteLine(note string) string {
+	if note == "" {
+		return ""
+	}
+	return "\n" + note
 }
 
 func (s *Server) handleCallRFC(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
