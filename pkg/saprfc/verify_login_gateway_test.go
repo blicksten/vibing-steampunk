@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,26 +36,42 @@ func fakeLogonGateway(t *testing.T, answer func(conn net.Conn)) (port int) {
 		defer func() { _ = conn.Close() }()
 		for _, reply := range handshakeReplies {
 			record, err := hex.DecodeString(reply)
-			if err != nil || !readRecord(conn) {
+			if err != nil || readRecord(conn) == nil {
 				return
 			}
 			writeRecord(conn, record)
 		}
-		if readRecord(conn) {
-			answer(conn)
+		// The client sends one handshake record more than it gets replies.
+		for {
+			request := readRecord(conn)
+			if len(request) < 2 {
+				return
+			}
+			if request[1] == logonFunction {
+				answer(conn)
+				return
+			}
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// readRecord skips one record: a four-byte length and that many bytes.
-func readRecord(conn net.Conn) bool {
+// logonFunction is the APPC function of a record that carries a logon or its
+// reply.
+const logonFunction = 0xcb
+
+// readRecord reads one record, a four-byte length and that many bytes; nil when
+// the connection ends first.
+func readRecord(conn net.Conn) []byte {
 	var n uint32
 	if err := binary.Read(conn, binary.BigEndian, &n); err != nil {
-		return false
+		return nil
 	}
-	_, err := io.CopyN(io.Discard, conn, int64(n))
-	return err == nil
+	record := make([]byte, n)
+	if _, err := io.ReadFull(conn, record); err != nil {
+		return nil
+	}
+	return record
 }
 
 func writeRecord(conn net.Conn, record []byte) {
@@ -68,7 +85,7 @@ func TestVerifyLoginCauseWithoutReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused[1] = 0xcb                             // the function of a logon reply
+	refused[1] = logonFunction                    // the function of a logon reply
 	binary.BigEndian.PutUint32(refused[32:], 20)  // APPC return code
 	binary.BigEndian.PutUint32(refused[36:], 223) // SAP return code
 	ended := append([]byte(nil), refused...)
@@ -129,5 +146,51 @@ func TestVerifyLoginPasswordRefusalFromGateway(t *testing.T) {
 	defer cancel()
 	if got := VerifyLogin(ctx, p); got != (VerifyResult{Reason: reasonCredentials}) {
 		t.Errorf("got %+v, want reason %q only", got, reasonCredentials)
+	}
+}
+
+// A password open-rfc-go cannot send gives not_started without a connection.
+// The library itself is asked too: it must still refuse the same passwords
+// before the logon is sent, and send the longest one allowed.
+func TestVerifyLoginUnsendablePasswordIsNotStarted(t *testing.T) {
+	for _, tc := range []struct {
+		name, password string
+		sendable       bool
+	}{
+		{"40 characters", strings.Repeat("x", 40), true},
+		{"first and last printable", " ~", true},
+		{"41 characters", strings.Repeat("x", 41), false},
+		{"not ASCII", "pass\u00fc", false},
+		{"control character", "pass\tx", false},
+		{"DEL", "pass\x7f", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logons := make(chan struct{}, 1)
+			p := verifyParams()
+			p.Password = Secret(tc.password)
+			p.Host, p.Port = "127.0.0.1", fakeLogonGateway(t, func(net.Conn) { logons <- struct{}{} })
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, err := openRFC(ctx, p, 0); err == nil {
+				t.Fatal("the fake gateway logged on")
+			}
+			if sent := len(logons) == 1; sent != tc.sendable {
+				t.Errorf("open-rfc-go sent the logon: %v, want %v", sent, tc.sendable)
+			}
+
+			n := fakeVerify(t, nil, "A4H")
+			got := VerifyLogin(ctx, p)
+			if tc.sendable {
+				if !got.Verified {
+					t.Errorf("got %+v, want verified", got)
+				}
+				checkVerifyCounts(t, n, 1, 1)
+				return
+			}
+			if got != (VerifyResult{Reason: reasonNotStarted}) {
+				t.Errorf("got %+v, want reason %q only", got, reasonNotStarted)
+			}
+			checkVerifyCounts(t, n, 0, 0)
+		})
 	}
 }

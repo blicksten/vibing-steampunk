@@ -59,7 +59,7 @@ var passwordRefusals = []string{
 // path. It sends no other function call and never retries.
 func VerifyLogin(ctx context.Context, p Params) VerifyResult {
 	p.Language = "E" // the refusal text is matched in English only
-	if p.Host == "" || p.User == "" || p.Client == "" || p.Password == "" {
+	if p.Host == "" || p.User == "" || p.Client == "" || !passwordSendable(p.Password.Reveal()) {
 		return VerifyResult{Reason: reasonNotStarted}
 	}
 	if p.Expect != nil {
@@ -89,6 +89,21 @@ func VerifyLogin(ctx context.Context, p Params) VerifyResult {
 		}
 	}
 	return VerifyResult{Verified: true, SystemID: sid, Client: p.Client, User: user}
+}
+
+// passwordSendable says whether open-rfc-go can send the password: 1 to 40
+// printable ASCII characters. It refuses any other only after it has connected,
+// with an error that looks like a refused logon, so this is checked first.
+func passwordSendable(password string) bool {
+	if password == "" || len(password) > 40 {
+		return false
+	}
+	for i := 0; i < len(password); i++ {
+		if password[i] < 0x20 || password[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // The stages of a check that can end as unknown: the logon itself, and
