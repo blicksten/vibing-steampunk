@@ -37,9 +37,7 @@ func (c *Client) NewDebugWebSocketClient() *DebugWebSocketClient {
 	if len(cookies) > 0 {
 		ws.SetCookies(cookies)
 	}
-	if c.transport != nil && c.transport.identity != nil {
-		ws.credentials = c.verifiedCredentials
-	}
+	c.bindLogon(ws.BaseWebSocketClient)
 	return ws
 }
 
@@ -52,8 +50,18 @@ func (c *Client) NewAMDPWebSocketClient() *AMDPWebSocketClient {
 	if len(cookies) > 0 {
 		ws.SetCookies(cookies)
 	}
-	if c.transport != nil && c.transport.identity != nil {
+	c.bindLogon(ws.BaseWebSocketClient)
+	return ws
+}
+
+// bindLogon gives ws the client's identity pin and what SAP said to its
+// password.
+func (c *Client) bindLogon(ws *BaseWebSocketClient) {
+	if c.transport == nil {
+		return
+	}
+	ws.provePassword, ws.logon = c.transport.provePassword, c.transport.basic
+	if c.transport.identity != nil {
 		ws.credentials = c.verifiedCredentials
 	}
-	return ws
 }

@@ -403,7 +403,8 @@ func (c *Client) IdentityStatus() (pin *IdentityPin, verified *Identity, refused
 // pin's verdict. It is free without a pin and after a verdict, and is what a
 // caller about to reach SAP by another route (WebSocket, RFC) uses first.
 // Its error carries the outcome of the call that the pin holds back: not
-// sent, and refused only when this preflight itself got a 401.
+// sent, and refused when this preflight or an earlier request with the
+// password got a 401.
 func (c *Client) VerifyIdentity(ctx context.Context) error {
 	if c == nil || c.transport == nil {
 		return nil
@@ -411,6 +412,9 @@ func (c *Client) VerifyIdentity(ctx context.Context) error {
 	rec := newOutcomeRecord()
 	if err := c.transport.checkIdentity(withOutcome(ctx, rec)); err != nil {
 		rec.notePreflightFailure()
+		if c.transport.basic.refusal() != nil {
+			rec.note401()
+		}
 		return rec.wrap(err)
 	}
 	return nil
@@ -426,9 +430,8 @@ var errNoSystemInformation = errors.New("system information resource not availab
 
 func (t *Transport) systemInformation(ctx context.Context) (*Identity, error) {
 	resp, err := t.request(ctx, systemInformationPath, &RequestOptions{
-		Method: http.MethodGet,
-		Accept: "application/vnd.sap.adt.core.http.systeminformation.v1+json, application/json",
-		// One wrong password, one failed logon: the 401 comes straight back.
+		Method:           http.MethodGet,
+		Accept:           "application/vnd.sap.adt.core.http.systeminformation.v1+json, application/json",
 		noBasicAuthRetry: true,
 	})
 	if err != nil {

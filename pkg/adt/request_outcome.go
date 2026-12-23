@@ -85,7 +85,9 @@ func (e *OutcomeError) Unwrap() error {
 // rest of the call.
 //
 // Auth is refused when any request of the call (an operation attempt, a CSRF
-// HEAD or GET probe, or this call's own identity preflight) got a 401. The
+// HEAD or GET probe, or this call's own identity preflight) got a 401, and when
+// the call was held back because an earlier one got it for the same password
+// (see basicLogon); such a call is not_sent. The
 // status is read as soon as the headers arrive, before the body is read, and
 // the refusal stays when a later step fails. Anything else is unknown: the
 // transport has no direct proof of the logon of one account, so no path sets
@@ -93,8 +95,7 @@ func (e *OutcomeError) Unwrap() error {
 //
 // The identity preflight is not the operation: no trace event of its requests
 // is counted. A request the pin holds back (a failed preflight, a refusal
-// cached by an earlier call) ends the call without a stage; auth is refused
-// only when this call's own preflight got a 401. Requests under the preflight
+// cached by an earlier call) ends the call without a stage. Requests under the preflight
 // never open a record of their own, so the error the pin caches is never an
 // *OutcomeError and a later call never carries an earlier call's outcome.
 
@@ -161,7 +162,7 @@ func (r *outcomeRecord) noteFailure(stage Stage) {
 // notePreflightFailure records that the identity pin held a request of the
 // call back: its preflight failed, or a refusal cached by an earlier call
 // applied. Nothing of that request was sent, so the call fails without a
-// stage, and only a 401 its own preflight got makes auth refused.
+// stage.
 func (r *outcomeRecord) notePreflightFailure() {
 	r.noteFailure("")
 }

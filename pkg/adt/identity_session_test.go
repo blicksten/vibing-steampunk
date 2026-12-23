@@ -183,7 +183,7 @@ func TestPinWebSocket401IsNotRetriedWithThePassword(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	want := []string{"GET " + systemInformationPath, "GET /sap/bc/apc/sap/zadt_vsp"}
+	want := []string{"GET " + systemInformationPath, "HEAD /sap/bc/adt/core/discovery", "GET /sap/bc/apc/sap/zadt_vsp"}
 	if strings.Join(f.all, "|") != strings.Join(want, "|") {
 		t.Errorf("requests:\n got %v\nwant %v (one logon with the password after the preflight)", f.all, want)
 	}

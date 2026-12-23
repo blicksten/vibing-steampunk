@@ -272,15 +272,15 @@ func TestPinnedQueryPreflightFailureCarriesOutcome(t *testing.T) {
 	requirePreflightOutcome(t, result, "unknown")
 }
 
-// A 401 to this call's own preflight makes auth refused; the next call, held
-// back by the refusal the pin keeps, saw no 401 of its own.
-func TestPinnedQueryPreflight401RefusedOnlyInThisCall(t *testing.T) {
+// A 401 to the preflight makes auth refused, for this call and for the next one,
+// which is held back.
+func TestPinnedQueryPreflight401RefusesLaterCallsToo(t *testing.T) {
 	sap, seen := statusFake(t, http.StatusUnauthorized)
 	s := pinnedOutcomeServer(t, sap.URL)
 	requirePreflightOutcome(t, pinnedQueryCall(t, s), "refused")
 	sent := len(seen())
 
-	requirePreflightOutcome(t, pinnedQueryCall(t, s), "unknown")
+	requirePreflightOutcome(t, pinnedQueryCall(t, s), "refused")
 	if n := len(seen()); n != sent {
 		t.Errorf("the second call reached the server: %d requests after %d", n, sent)
 	}

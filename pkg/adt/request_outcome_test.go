@@ -23,6 +23,12 @@ func outcomeTransport(baseURL string) *Transport {
 	return NewTransport(NewConfig(baseURL, "user", "secret"))
 }
 
+// cookieOutcomeTransport logs on with a session cookie, where a 401 means an
+// expired session and is still retried once.
+func cookieOutcomeTransport(url string) *Transport {
+	return NewTransport(NewConfig(url, "", "", WithCookies(map[string]string{"SAP_SESSIONID": "s1"})))
+}
+
 // textsBefore are the Error() texts of the basic outcome cases recorded on
 // the transport before the outcome wrapper existed, with the server address
 // replaced by HOST. The connect text was recorded on Windows; elsewhere only
@@ -124,7 +130,7 @@ func TestOutcomeAfter401ThenFailureIsRefusedAndReachesAPIError(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	_, err := outcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
+	_, err := cookieOutcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
 	var oe *OutcomeError
 	if !errors.As(err, &oe) {
 		t.Fatalf("error %T has no outcome", err)
@@ -158,7 +164,7 @@ func TestOutcomeNotOnRecoveredCall(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	resp, err := outcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
+	resp, err := cookieOutcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
 	if err != nil || resp == nil || string(resp.Body) != "ok" {
 		t.Fatalf("recovered call: resp=%v err=%v", resp, err)
 	}
@@ -252,7 +258,7 @@ func TestOutcome401ThenRetryTimeoutIsRefused(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	_, err := outcomeTransport(srv.URL).Request(ctx, "/sap/bc/adt/x", nil)
+	_, err := cookieOutcomeTransport(srv.URL).Request(ctx, "/sap/bc/adt/x", nil)
 	var oe *OutcomeError
 	if !errors.As(err, &oe) {
 		t.Fatalf("error %T has no outcome: %v", err, err)
@@ -293,7 +299,7 @@ func TestOutcomeUnknownOnceAnAttemptGotAnAnswer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := outcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
+	_, err := cookieOutcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
 	var oe *OutcomeError
 	if !errors.As(err, &oe) {
 		t.Fatalf("error %T has no outcome: %v", err, err)
@@ -411,7 +417,7 @@ func TestOutcome401WithTruncatedBodyIsRefused(t *testing.T) {
 }
 
 // A preflight 401 refuses this call's auth; the next call hits the cached
-// refusal and carries its own outcome, not the first call's.
+// refusal: not sent, and refused, because the password is.
 func TestOutcomePreflight401AndCachedRefusal(t *testing.T) {
 	var hits atomic.Int32
 	sap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -423,7 +429,7 @@ func TestOutcomePreflight401AndCachedRefusal(t *testing.T) {
 	c := NewClient(sap.URL, "TESTUSER", "password", WithClient("001"), WithExpect(mustPin(t, "A4H.001/TESTUSER")))
 	want := []RequestOutcome{
 		{Auth: AuthRefused, Operation: OperationNotSent},
-		{Auth: AuthUnknown, Operation: OperationNotSent},
+		{Auth: AuthRefused, Operation: OperationNotSent},
 	}
 	for i, w := range want {
 		_, err := c.transport.Request(outcomeCtx(t), pinReadPath, nil)
@@ -687,8 +693,8 @@ func TestOutcomePreflightTimeouts(t *testing.T) {
 	}
 }
 
-// Callers waiting on the pin while the preflight runs: only the call whose
-// preflight got the 401 is refused; the others hit the cached refusal.
+// Callers waiting on the pin while the preflight runs: one request, and every
+// call is refused and not sent.
 func TestOutcomeConcurrentWaitersOnThePin(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -725,8 +731,8 @@ func TestOutcomeConcurrentWaitersOnThePin(t *testing.T) {
 			refused++
 		}
 	}
-	if refused != 1 {
-		t.Errorf("%d callers refused, want exactly the one whose preflight got the 401", refused)
+	if refused != callers {
+		t.Errorf("%d callers refused, want all %d", refused, callers)
 	}
 	if n := hits.Load(); n != 1 {
 		t.Errorf("server saw %d requests, want the one preflight request", n)
@@ -830,7 +836,7 @@ func TestOutcome401Then404IsRefusedAndReachesAPIError(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	_, err := outcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
+	_, err := cookieOutcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
 	requireOutcome(t, err, RequestOutcome{Auth: AuthRefused, Operation: OperationUnknown})
 	rc.require(t, map[string]int{"GET /sap/bc/adt/x": 2, "HEAD /sap/bc/adt/core/discovery": 1})
 	var apiErr *APIError
@@ -852,7 +858,7 @@ func TestOutcome401ThenRefreshRefused(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	_, err := outcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
+	_, err := cookieOutcomeTransport(srv.URL).Request(outcomeCtx(t), "/sap/bc/adt/x", nil)
 	requireOutcome(t, err, RequestOutcome{Auth: AuthRefused, Operation: OperationUnknown})
 	if n := gets.Load(); n != 1 {
 		t.Errorf("server saw %d operation GETs, want 1", n)
@@ -917,7 +923,7 @@ func TestOutcomeConcurrentCallsKeepTheirOwnRecords(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tr := outcomeTransport(srv.URL)
+	tr := cookieOutcomeTransport(srv.URL)
 	paths := []string{"/sap/bc/adt/refused", "/sap/bc/adt/broken", "/sap/bc/adt/ok"}
 	var wg sync.WaitGroup
 	for i := 0; i < 30; i++ {
@@ -1026,7 +1032,7 @@ func TestOutcomeNotOnCacheHit(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	srv := httptest.NewServer(h)
-	tr := NewTransport(NewConfig(srv.URL, "user", "secret", WithCache(time.Minute)))
+	tr := NewTransport(NewConfig(srv.URL, "", "", WithCookies(map[string]string{"SAP_SESSIONID": "s1"}), WithCache(time.Minute)))
 
 	if resp, err := tr.Request(outcomeCtx(t), "/sap/bc/adt/x", nil); err != nil || string(resp.Body) != "ok" {
 		t.Fatalf("first call: resp=%v err=%v", resp, err)

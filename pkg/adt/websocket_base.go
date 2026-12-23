@@ -64,6 +64,12 @@ type BaseWebSocketClient struct {
 	// construction. Set only for a pinned client; nil: nothing to check.
 	credentials func(ctx context.Context) (user, password string, cookies map[string]string, err error)
 
+	// provePassword and logon tie this WebSocket to what SAP says to the same
+	// password over ADT (see basicLogon). Nil without an ADT client: the
+	// password is then sent once.
+	provePassword func(ctx context.Context) (accepted bool, err error)
+	logon         *basicLogon
+
 	// transportCmd names the transport command of the ADT client this
 	// WebSocket was built from. Such a client reaches SAP only through a
 	// helper that carries ADT HTTP requests, so there is nothing to dial:
@@ -224,6 +230,16 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 			return err
 		}
 	}
+	c.mu.RLock()
+	cookieAuth := c.hasCookieAuth()
+	c.mu.RUnlock()
+	accepted := false
+	if c.provePassword != nil && !cookieAuth {
+		var err error
+		if accepted, err = c.provePassword(ctx); err != nil {
+			return fmt.Errorf("WebSocket not opened: %w", err)
+		}
+	}
 	c.mu.Lock()
 	if c.conn != nil {
 		c.mu.Unlock()
@@ -263,12 +279,24 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 	// Some SAP systems reject standalone Basic Auth on WebSocket upgrade
 	// but accept it on regular HTTP to issue session cookies.
 	//
-	// Not under an identity pin: that second attempt sends the password again,
-	// and if the first 401 was the password's fault, it is a second failed
-	// logon toward the lock. Pinned, the first 401 is final.
-	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && !c.hasCookieAuth() && pinned {
-		c.mu.Unlock()
-		return fmt.Errorf("WebSocket upgrade refused (HTTP 401) for %s; not retried with the password, because every failed logon counts toward locking the account (an identity pin is set). If this system refuses basic auth on the WebSocket upgrade, use a cookie or SSO session: %w", strings.ToUpper(c.user), err)
+	// That second attempt sends the password again, so it is made only when ADT
+	// has just accepted the password: then the 401 was about the upgrade. An
+	// upgrade 401 on a password nobody accepted is a refused password.
+	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && !c.hasCookieAuth() {
+		var final error
+		switch refused := c.logon.refusal(); {
+		case refused != nil: // by a request that ran meanwhile
+			final = refused
+		case !accepted:
+			c.logon.note(c.user, resp.StatusCode)
+			final = fmt.Errorf("authentication failed (401) on the WebSocket upgrade for %s: check username/password; not retried, because every failed logon counts toward locking the account: %w", strings.ToUpper(c.user), err)
+		case pinned:
+			final = fmt.Errorf("WebSocket upgrade refused (HTTP 401) for %s; not retried with the password under an identity pin. This system refuses basic auth on the WebSocket upgrade; use a cookie or SSO session: %w", strings.ToUpper(c.user), err)
+		}
+		if final != nil {
+			c.mu.Unlock()
+			return final
+		}
 	}
 	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && !c.hasCookieAuth() {
 		jar, _ := cookiejar.New(nil)
@@ -289,10 +317,11 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 		}
 		io.Copy(io.Discard, authResp.Body)
 		authResp.Body.Close()
+		c.logon.note(c.user, authResp.StatusCode)
 
 		if authResp.StatusCode == http.StatusUnauthorized {
 			c.mu.Unlock()
-			return fmt.Errorf("WebSocket authentication failed: 401 Unauthorized (check credentials)")
+			return fmt.Errorf("authentication failed (401) for the WebSocket: check username/password")
 		}
 
 		// Retry with session cookies (no Basic Auth header — use cookies only)

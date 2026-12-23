@@ -292,6 +292,9 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 	if user == "" || password == "" || client == "" {
 		return notStarted(saprfc.CauseMissingSettings)
 	}
+	if s.passwordRefused(user, password) != nil {
+		return notStarted("") // an ADT 401 has no agreed cause
+	}
 	ownClient := strings.TrimSpace(s.config.Client)
 	if ownClient == "" {
 		ownClient = defaultSAPClient
@@ -381,7 +384,13 @@ func verifyLoginResult(r saprfc.VerifyResult) *mcp.CallToolResult {
 // without a destination override share one connection pool for the life of the
 // server — an RFC logon per tool call is slow and needless — while a call that
 // overrides host/sysnr/port/user gets its own client, closed on release.
+//
+// Nothing is handed out once ADT refused the same password: the pool logs on
+// again by itself when a session has died.
 func (s *Server) rfcClientFor(ctx context.Context, params map[string]any) (*openrfc.Client, func(), error) {
+	if err := s.rfcLogonRefused(params); err != nil {
+		return nil, nil, err
+	}
 	overridden := getStringParam(params, "host") != "" || getStringParam(params, "sysnr") != "" ||
 		getStringParam(params, "user") != "" || intParam(params, "port", 0) != 0
 	if overridden {
@@ -428,6 +437,10 @@ func (s *Server) startRFCKeepAlive() {
 			if c == nil {
 				return // the client was dropped; nothing to keep alive
 			}
+			if s.rfcLogonRefused(nil) != nil {
+				s.dropSharedRFC(context.Background()) // a ping may log on again
+				return
+			}
 			if idle < rfcKeepAliveInterval {
 				continue // a real call kept it warm
 			}
@@ -457,6 +470,9 @@ func (s *Server) dropSharedRFC(ctx context.Context) {
 // dialRFC resolves the destination for this server's system, honouring per-call
 // overrides and the RFC settings of this server's .vsp.json system.
 func (s *Server) dialRFC(ctx context.Context, params map[string]any) (*openrfc.Client, error) {
+	if err := s.rfcLogonRefused(params); err != nil {
+		return nil, err
+	}
 	dest, err := s.rfcDestination(params)
 	if err != nil {
 		return nil, err
@@ -466,6 +482,29 @@ func (s *Server) dialRFC(ctx context.Context, params map[string]any) (*openrfc.C
 		return nil, fmt.Errorf("RFC logon to %s:%d failed: %w", dest.Host, dest.Port, err)
 	}
 	return c, nil
+}
+
+// passwordRefused is ADT's refusal when user and password are the ones it was
+// about, else nil. Over RFC they would count as one more failed logon.
+func (s *Server) passwordRefused(user, password string) error {
+	err := s.adtClient.LogonRefused()
+	if err != nil && strings.EqualFold(user, s.config.Username) && password == s.config.Password {
+		return err
+	}
+	return nil
+}
+
+// rfcLogonRefused is passwordRefused for the logon an RFC call with params
+// would use.
+func (s *Server) rfcLogonRefused(params map[string]any) error {
+	if s.adtClient.LogonRefused() == nil {
+		return nil
+	}
+	dest, err := s.rfcDestination(params)
+	if err != nil {
+		return err
+	}
+	return s.passwordRefused(dest.User, dest.Password.Reveal())
 }
 
 // rfcDestination resolves where an RFC call goes: this server's system, the RFC

@@ -156,6 +156,9 @@ type Transport struct {
 	// does: reloading would replace the session the lock belongs to.
 	lockOutstanding func() bool
 
+	// basic remembers a refused password (see basicLogon).
+	basic *basicLogon
+
 	// identity enforces Config.Expect: nil when nothing is pinned.
 	identity *identityGate
 	// authGen counts changes of the credentials the transport sends (see
@@ -176,6 +179,7 @@ func NewTransportWithClient(cfg *Config, client HTTPDoer) *Transport {
 		config:      cfg,
 		httpClient:  client,
 		contextGate: newContextGate(),
+		basic:       &basicLogon{},
 	}
 	if cfg.Cache {
 		t.cache = newResponseCache(cfg.CacheStore, cfg.CacheTTL)
@@ -224,10 +228,8 @@ type RequestOptions struct {
 	// context is retired instead of lingering until the session timeout.
 	ReleaseContext bool
 
-	// noBasicAuthRetry returns a 401 on a password logon at once, without the
-	// CSRF refresh and retry, and a 403 too unless SAP marks it as a CSRF
-	// failure: the identity preflight, which must not turn one wrong password
-	// into several failed logons.
+	// noBasicAuthRetry returns a 403 at once unless SAP marks it as a CSRF
+	// failure: the identity preflight, to which any other refusal is the answer.
 	noBasicAuthRetry bool
 }
 
@@ -436,12 +438,14 @@ func (t *Transport) requestCall(ctx context.Context, path string, opts *RequestO
 			return t.retryRequest(ctx, path, opts)
 		}
 
-		// Handle 401 Unauthorized - re-authenticate and retry once.
-		// This happens after idle periods when the SAP session expires.
-		// We preserve apiErr so the original path/body is not lost if re-auth itself fails.
+		// Handle 401 Unauthorized. A password is never sent again after it
+		// (see basicLogon). A cookie or SSO session has expired after an idle
+		// period: re-authenticate and retry once. We preserve apiErr so the
+		// original path/body is not lost if re-auth itself fails.
 		if resp.StatusCode == http.StatusUnauthorized {
-			if opts.noBasicAuthRetry && t.config.HasBasicAuth() {
-				return nil, apiErr
+			if t.config.HasBasicAuth() {
+				return nil, fmt.Errorf("authentication failed (401) on %s: check username/password; not retried, because every failed logon counts toward locking the account. "+
+					"Fix the password and restart vsp: %w", path, apiErr)
 			}
 			if err := t.requireSafeReauth(opts, path, apiErr); err != nil {
 				return nil, err
@@ -449,13 +453,13 @@ func (t *Transport) requestCall(ctx context.Context, path string, opts *RequestO
 			t.setCSRFToken("")
 			t.setSessionID("")
 
-			if !t.config.HasBasicAuth() && t.config.ReauthFunc != nil {
+			if t.config.ReauthFunc != nil {
 				// Cookie/SAML auth: re-run full auth dance to get fresh cookies.
 				if err := t.callReauthFunc(ctx); err != nil {
 					return nil, fmt.Errorf("re-authenticating after 401 on %s: %w (original error: %v)", path, err, apiErr)
 				}
 			} else {
-				// Basic auth: just refresh CSRF token.
+				// Cookies nobody can renew: just refresh the CSRF token.
 				if err := t.fetchCSRFTokenFor(ctx, opts.Stateful); err != nil {
 					return nil, fmt.Errorf("re-authenticating after 401 on %s: %w (original error: %v)", path, err, apiErr)
 				}
@@ -994,12 +998,16 @@ func (t *Transport) retireProxyContext(ctx context.Context) error {
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("X-sap-adt-sessiontype", "stateless")
 	traceHTTPRequest(req, nil)
+	if err := t.basic.refusal(); err != nil {
+		return err
+	}
 	// Straight to send, as do does for a stateless request when the gate is
 	// free: the gate's shared side is already held here.
 	resp, err := t.send(req)
 	if err != nil {
 		return err
 	}
+	t.noteLogon(req, resp)
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	traceHTTPResponse(resp, nil)
@@ -1401,6 +1409,9 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 	// preflight, and after a mismatch nothing is sent at all.
 	if err := t.admit(req); err != nil {
 		outcomeFrom(req.Context()).notePreflightFailure()
+		if t.basic.refusal() != nil {
+			outcomeFrom(req.Context()).note401()
+		}
 		return nil, err
 	}
 	if req.Header.Get("X-sap-adt-sessiontype") == "stateless" {
@@ -1451,10 +1462,18 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 // preflight's. An operation attempt counts as dispatched unless it is proven
 // not to have reached the server (see the evidence table in
 // request_outcome.go). Without a record it only sends.
+//
+// It is the last stop before the wire, after any wait for the context gate, so
+// a password refused in the meantime is held back here (see basicLogon).
 func (t *Transport) dispatch(req *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	rec := outcomeFrom(req.Context())
+	if err := t.basic.refusal(); err != nil {
+		rec.note401()
+		return nil, err
+	}
 	if rec == nil || t.inPreflight(req.Context()) {
 		resp, err := send(req)
+		t.noteLogon(req, resp)
 		if err == nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			rec.note401()
 		}
@@ -1471,6 +1490,7 @@ func (t *Transport) dispatch(req *http.Request, send func(*http.Request) (*http.
 		},
 	}
 	resp, err := send(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	t.noteLogon(req, resp)
 	if isOperationAttempt(req.Context()) &&
 		(err == nil || !netHTTP || !dialFailed.Load() || gotConn.Load()) {
 		rec.noteDispatched()

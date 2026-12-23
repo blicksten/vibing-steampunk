@@ -271,6 +271,7 @@ func (s *Server) statefulADTSession() (saprfc.ADTTransport, *adt.Transport, erro
 	}
 	cfg := adt.NewConfig(s.config.BaseURL, user, password, opts...)
 	t := adt.NewTransport(cfg)
+	t.ShareLogon(s.adtClient)
 	return saprfc.HTTPSession(t), t, nil
 }
 
