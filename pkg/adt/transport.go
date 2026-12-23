@@ -633,10 +633,13 @@ func (c *Client) GetTransport(ctx context.Context, number string) (*TransportDet
 		return nil, fmt.Errorf("getting transport %s: %w", number, err)
 	}
 
-	return parseTransportDetail(resp.Body)
+	return parseTransportDetail(resp.Body, number)
 }
 
-func parseTransportDetail(data []byte) (*TransportDetails, error) {
+// parseTransportDetail reads the answer to a single-request GET. Some systems
+// answer with the user's whole organizer tree instead of the request alone;
+// then the asked request is looked up in that tree.
+func parseTransportDetail(data []byte, number string) (*TransportDetails, error) {
 	// Strip namespace prefixes
 	xmlStr := string(data)
 	xmlStr = strings.ReplaceAll(xmlStr, "tm:", "")
@@ -687,7 +690,7 @@ func parseTransportDetail(data []byte) (*TransportDetails, error) {
 	}
 
 	if resp.Request == nil {
-		return nil, fmt.Errorf("transport not found in response")
+		return transportFromTree(data, number)
 	}
 
 	req := resp.Request
@@ -760,6 +763,96 @@ func parseTransportDetail(data []byte) (*TransportDetails, error) {
 			})
 		}
 		t.Tasks = append(t.Tasks, tt)
+	}
+
+	return t, nil
+}
+
+// transportFromTree finds the asked number in an organizer tree answer: the
+// request with that number, or else the request that holds a task with it.
+// Any other request in the tree is never returned in its place.
+func transportFromTree(data []byte, number string) (*TransportDetails, error) {
+	requests, err := parseCTSRequests(data)
+	if err != nil {
+		return nil, err
+	}
+
+	want := strings.TrimSpace(number)
+	same := func(n string) bool {
+		return want != "" && strings.EqualFold(strings.TrimSpace(n), want)
+	}
+
+	var found *ctsRequest
+	for i := range requests {
+		if same(requests[i].Number) {
+			found = &requests[i]
+			break
+		}
+	}
+	if found == nil {
+	byTask:
+		for i := range requests {
+			for _, task := range requests[i].Tasks {
+				if same(task.Number) {
+					found = &requests[i]
+					break byTask
+				}
+			}
+		}
+	}
+	if found == nil {
+		// A plain error, not an APIError: callers read a 404 as "does not exist".
+		return nil, fmt.Errorf("transport %s is not in the organizer's answer (it may belong to another user)", want)
+	}
+
+	r := *found
+	r.fillFromStructure()
+
+	toObjects := func(objs []ctsObject) []TransportObjectV2 {
+		var out []TransportObjectV2
+		for _, obj := range objs {
+			pos := 0
+			if obj.Position != "" {
+				fmt.Sscanf(obj.Position, "%d", &pos)
+			}
+			out = append(out, TransportObjectV2{
+				PgmID:    obj.PgmID,
+				Type:     obj.Type,
+				Name:     obj.Name,
+				WBType:   obj.WBType,
+				Info:     obj.Info,
+				Position: pos,
+			})
+		}
+		return out
+	}
+
+	t := &TransportDetails{
+		TransportSummary: TransportSummary{
+			Number:      r.Number,
+			Owner:       r.Owner,
+			Description: r.Desc,
+			Type:        r.Type,
+			Status:      r.Status,
+			StatusText:  r.StatusText,
+			Target:      r.Target,
+			TargetDesc:  r.TargetDesc,
+			ChangedAt:   r.LastChanged,
+			Client:      r.Client,
+		},
+		Objects: toObjects(r.Objects),
+	}
+	for _, task := range r.Tasks {
+		t.Tasks = append(t.Tasks, TransportTaskV2{
+			Number:      task.Number,
+			Parent:      task.Parent,
+			Owner:       task.Owner,
+			Description: task.Desc,
+			Type:        task.Type,
+			Status:      task.Status,
+			StatusText:  task.StatusText,
+			Objects:     toObjects(task.Objects),
+		})
 	}
 
 	return t, nil
