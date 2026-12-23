@@ -322,6 +322,46 @@ func TestVerifyLogin_ConflictWithConfigOrEntryNotStarted(t *testing.T) {
 	}
 }
 
+// The password never goes to a gateway guessed from the URL: not when
+// .vsp.json cannot be read, and not when ADT goes through a transport command
+// and no rfc_host is set. The last case is the control.
+func TestVerifyLogin_NoGuessedGateway(t *testing.T) {
+	cases := []struct {
+		name         string
+		vspJSON      string
+		transportCmd []string
+		want         int
+	}{
+		{"broken .vsp.json", `{"systems": {`, nil, 0},
+		{"transport command without rfc_host", "", []string{"helper"}, 0},
+		{"no .vsp.json", "", nil, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := rfcTestServer(t, false)
+			s.config.StartupEnviron = verifyLoginStartup
+			s.config.TransportCmd = tc.transportCmd
+			if tc.vspJSON != "" {
+				if err := os.WriteFile(".vsp.json", []byte(tc.vspJSON), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := stubVerifyLogin(t)
+
+			res, handled, err := s.routeRFCAction(context.Background(), "rfc", "", "", map[string]any{"op": "info", "verify_login": true})
+			if !handled || err != nil || res == nil {
+				t.Fatalf("handled=%v err=%v res=%v, want a result", handled, err, res)
+			}
+			if len(*got) != tc.want {
+				t.Errorf("logon checks = %d, want %d", len(*got), tc.want)
+			}
+			if text := toolResultText(t, res); tc.want == 0 && text != `{"reason":"not_started"}` {
+				t.Errorf("text = %s, want not_started", text)
+			}
+		})
+	}
+}
+
 // With no ordinary RFC credentials anywhere (no server logon, no rfc_user or
 // rfc_password, no VSP_OWN_RFC_PASSWORD, no live SAP_*), the logon check still
 // dials, with the start-up environment's values.

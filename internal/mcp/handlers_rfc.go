@@ -315,7 +315,13 @@ func (s *Server) handleVerifyLogin(ctx context.Context, params map[string]any) *
 
 		TransportCmd: len(s.config.TransportCmd) > 0,
 	}
-	if cfg, _, err := config.LoadSystems(); err == nil && cfg != nil {
+	// An unreadable .vsp.json may name another gateway for this system, so the
+	// password is not sent to one guessed from the URL.
+	cfg, _, err := config.LoadSystems()
+	if err != nil {
+		return notStarted
+	}
+	if cfg != nil {
 		_, sys, ok, oerr := s.ownSystem(cfg)
 		if oerr != nil {
 			return notStarted

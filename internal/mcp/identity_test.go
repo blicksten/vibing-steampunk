@@ -207,7 +207,12 @@ func TestVerifyLoginSendsNoADTPreflight(t *testing.T) {
 		t.Errorf("the logon check failed:\n%s", resultText(result))
 	}
 	if len(*got) != 1 {
-		t.Errorf("logon checks = %d, want 1", len(*got))
+		t.Fatalf("logon checks = %d, want 1", len(*got))
+	}
+	// The logon check itself holds the pin: it refuses another user or client
+	// before it dials.
+	if (*got)[0].Expect == nil {
+		t.Error("the logon check was not given the pin")
 	}
 	if requests := seen(); len(requests) != 0 {
 		t.Errorf("the logon check sent ADT requests: %v", requests)
