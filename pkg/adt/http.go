@@ -274,7 +274,24 @@ func (t *Transport) Request(ctx context.Context, path string, opts *RequestOptio
 	return resp, err
 }
 
+// request runs one ADT call. The outermost call keeps an outcome record across
+// its CSRF fetch and retries, and puts it on a failure that is a transport
+// failure or saw a 401 (see outcomeRecord.wrap). A nested call (the identity
+// preflight, or a request under a call that already keeps a record) adds to
+// the record already there and returns its error unwrapped.
 func (t *Transport) request(ctx context.Context, path string, opts *RequestOptions) (*Response, error) {
+	if outcomeFrom(ctx) != nil || t.inPreflight(ctx) {
+		return t.requestCall(ctx, path, opts)
+	}
+	rec := newOutcomeRecord()
+	resp, err := t.requestCall(withOutcome(ctx, rec), path, opts)
+	if err != nil {
+		return nil, rec.wrap(err)
+	}
+	return resp, nil
+}
+
+func (t *Transport) requestCall(ctx context.Context, path string, opts *RequestOptions) (*Response, error) {
 	// Build URL
 	reqURL, err := t.buildURL(path, opts.Query, opts.OverrideLanguage)
 	if err != nil {
@@ -296,7 +313,7 @@ func (t *Transport) request(ctx context.Context, path string, opts *RequestOptio
 		bodyReader = bytes.NewReader(opts.Body)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, opts.Method, reqURL, bodyReader)
+	req, err := http.NewRequestWithContext(withOperationAttempt(ctx), opts.Method, reqURL, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -345,6 +362,7 @@ func (t *Transport) request(ctx context.Context, path string, opts *RequestOptio
 	// Read response body
 	body, err := readResponseBody(resp, path, &putSent)
 	if err != nil {
+		t.noteStage(ctx, StageReadingResponse)
 		return nil, err
 	}
 	traceHTTPResponse(resp, body)
@@ -467,7 +485,7 @@ func (t *Transport) retryRequest(ctx context.Context, path string, opts *Request
 		bodyReader = bytes.NewReader(opts.Body)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, opts.Method, reqURL, bodyReader)
+	req, err := http.NewRequestWithContext(withOperationAttempt(ctx), opts.Method, reqURL, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w", err)
 	}
@@ -497,6 +515,7 @@ func (t *Transport) retryRequest(ctx context.Context, path string, opts *Request
 
 	body, err := readResponseBody(resp, path, &putSent)
 	if err != nil {
+		t.noteStage(ctx, StageReadingResponse)
 		return nil, err
 	}
 	traceHTTPResponse(resp, body)
@@ -1381,13 +1400,14 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 	// The identity pin, before anything leaves: the first request runs the
 	// preflight, and after a mismatch nothing is sent at all.
 	if err := t.admit(req); err != nil {
+		outcomeFrom(req.Context()).notePreflightFailure()
 		return nil, err
 	}
 	if req.Header.Get("X-sap-adt-sessiontype") == "stateless" {
 		if t.contextGate.tryShared() {
 			if t.contextInFlight.Load() == 0 && (t.locks == nil || !t.locks.present()) {
 				defer t.contextGate.releaseShared()
-				return t.send(req)
+				return t.dispatch(req, t.send)
 			}
 			t.contextGate.releaseShared()
 		}
@@ -1398,7 +1418,7 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 		stripContextID(req)
 		client, ok := t.httpClient.(*http.Client)
 		if !ok || client.Jar == nil {
-			return t.send(req)
+			return t.dispatch(req, t.send)
 		}
 		for _, c := range client.Jar.Cookies(req.URL) {
 			if c.Name != "sap-contextid" {
@@ -1410,7 +1430,7 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 		if callDeadlineGoverns(req.Context()) {
 			isolated.Timeout = 0
 		}
-		return isolated.Do(req)
+		return t.dispatch(req, isolated.Do)
 	}
 
 	stateful := req.Header.Get("X-sap-adt-sessiontype") == "stateful"
@@ -1422,7 +1442,78 @@ func (t *Transport) do(req *http.Request) (*http.Response, error) {
 		return nil, &url.Error{Op: urlErrorOp(req.Method), URL: req.URL.String(), Err: err}
 	}
 	defer t.contextGate.unlock()
-	return t.send(req)
+	return t.dispatch(req, t.send)
+}
+
+// dispatch hands req to send and notes on the call's outcome record what the
+// exchange reached: a 401 from any request of the call, the preflight's
+// included, and the stage of a transport failure of any request but the
+// preflight's. An operation attempt counts as dispatched unless it is proven
+// not to have reached the server (see the evidence table in
+// request_outcome.go). Without a record it only sends.
+func (t *Transport) dispatch(req *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	rec := outcomeFrom(req.Context())
+	if rec == nil || t.inPreflight(req.Context()) {
+		resp, err := send(req)
+		if err == nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			rec.note401()
+		}
+		return resp, err
+	}
+	netHTTP := onNetHTTPTransport(t.httpClient)
+	var gotConn, dialFailed atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { gotConn.Store(true) },
+		ConnectDone: func(_, _ string, err error) {
+			if err != nil {
+				dialFailed.Store(true)
+			}
+		},
+	}
+	resp, err := send(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	if isOperationAttempt(req.Context()) &&
+		(err == nil || !netHTTP || !dialFailed.Load() || gotConn.Load()) {
+		rec.noteDispatched()
+	}
+	if err != nil {
+		var stage Stage // a client other than net/http gives no evidence of the stage
+		if netHTTP {
+			stage = StageConnect
+			if gotConn.Load() {
+				stage = StageAwaitingHeaders
+			}
+		}
+		rec.noteFailure(stage)
+		return resp, err
+	}
+	if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+		rec.note401()
+	}
+	return resp, err
+}
+
+// onNetHTTPTransport reports whether d sends through a real *http.Transport,
+// the only kind whose httptrace events prove a request was not written.
+func onNetHTTPTransport(d HTTPDoer) bool {
+	client, ok := d.(*http.Client)
+	if !ok {
+		return false
+	}
+	rt := client.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	_, ok = rt.(*http.Transport)
+	return ok
+}
+
+// noteStage records a transport failure of the operation's own request on the
+// call's outcome record. The preflight's requests are not the operation.
+func (t *Transport) noteStage(ctx context.Context, stage Stage) {
+	if t.inPreflight(ctx) {
+		return
+	}
+	outcomeFrom(ctx).noteFailure(stage)
 }
 
 // urlErrorOp names the method the way net/http does in its *url.Error.
