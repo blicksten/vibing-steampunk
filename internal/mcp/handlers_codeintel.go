@@ -28,6 +28,8 @@ func (s *Server) routeCodeIntelAction(ctx context.Context, action, objectType, o
 		return s.callHandler(ctx, s.handleCodeCompletion, params)
 	case "quickfix":
 		return s.callHandler(ctx, s.handleGetQuickFixProposals, params)
+	case "lint":
+		return s.callHandler(ctx, s.handleLintSource, params)
 	case "pretty_print":
 		return s.callHandler(ctx, s.handlePrettyPrint, params)
 	case "get_pretty_printer_settings":

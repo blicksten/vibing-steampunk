@@ -211,7 +211,7 @@ Solves token limit problem for large files:
 
 ---
 
-## Code Intelligence Tools (8 tools)
+## Code Intelligence Tools (9 tools)
 
 | Tool | Description | Mode |
 |------|-------------|------|
@@ -219,6 +219,7 @@ Solves token limit problem for large files:
 | `FindReferences` | Find all references to symbol | Focused |
 | `CodeCompletion` | Get code completion suggestions | Expert |
 | `GetQuickFixProposals` | Get quick fix proposals at a source position | Expert |
+| `LintSource` | Check one ABAP source offline with the pinned zabaplint-go | Expert |
 | `PrettyPrint` | Format ABAP source code | Expert |
 | `GetPrettyPrinterSettings` | Get formatter settings | Expert |
 | `SetPrettyPrinterSettings` | Update formatter settings | Expert |

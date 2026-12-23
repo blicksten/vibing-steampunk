@@ -3234,6 +3234,55 @@
         "idempotentHint": false,
         "openWorldHint": true
       },
+      "description": "Check one ABAP source offline with the pinned zabaplint-go. The source is given, or read once from SAP (ADT or classic RFC); nothing is written. Findings are returned as JSON.",
+      "inputSchema": {
+        "properties": {
+          "abap_version": {
+            "description": "ABAP version for the parser (default v816; e.g. v702, v750, Cloud)",
+            "type": "string"
+          },
+          "name": {
+            "description": "Object name (e.g. ZDEMO_REPORT)",
+            "type": "string"
+          },
+          "object_type": {
+            "description": "PROG, INCL, CLAS or INTF",
+            "type": "string"
+          },
+          "rules": {
+            "description": "Rules to run instead of the default set (e.g. [\"parser_error\", \"obsolete_statement\"])",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "source": {
+            "description": "Source to check; when given, nothing is sent to SAP",
+            "type": "string"
+          },
+          "via": {
+            "description": "How to read the source from SAP: adt (default) or rfc. rfc cannot read a class",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_type",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "LintSource"
+    },
+    "handler": "github.com/oisee/vibing-steampunk/internal/mcp.(*Server).handleLintSource-fm"
+  },
+  {
+    "tool": {
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "List embedded dependency packages (abapGit editions and other optional dependencies) and whether each is available for DeployZip or `vsp install abapgit`.",
       "inputSchema": {
         "properties": {},

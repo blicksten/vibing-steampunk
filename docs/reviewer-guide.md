@@ -63,9 +63,9 @@ go test -race ./...
 
 ---
 
-## Task 3: ABAP Linter — Removed
+## Task 3: ABAP Linter
 
-The native lint rules and the `lint` command were removed: they were a partial port of abaplint. A real abaplint is planned through the OSD sidecar. The lexer and statement parser stay (Task 4).
+`vsp lint` and the `LintSource` tool run the pinned zabaplint-go (v0.5.2, from github.com/oisee/abapiti/releases) through `pkg/lint`, which refuses a program whose sha256 differs from the pin. Install the release asset for your platform as `zabaplint-go` (`zabaplint-go.exe` on Windows) next to the vsp executable, or set `VSP_ABAPLINT` to its full path.
 
 ---
 

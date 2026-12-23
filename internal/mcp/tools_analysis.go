@@ -293,6 +293,33 @@ func (s *Server) registerCodeIntelTools(shouldRegister func(string) bool) {
 		), s.handleGetQuickFixProposals)
 	}
 
+	if shouldRegister("LintSource") {
+		s.mcpServer.AddTool(mcp.NewTool("LintSource",
+			mcp.WithDescription("Check one ABAP source offline with the pinned zabaplint-go. The source is given, or read once from SAP (ADT or classic RFC); nothing is written. Findings are returned as JSON."),
+			mcp.WithString("object_type",
+				mcp.Required(),
+				mcp.Description("PROG, INCL, CLAS or INTF"),
+			),
+			mcp.WithString("name",
+				mcp.Required(),
+				mcp.Description("Object name (e.g. ZDEMO_REPORT)"),
+			),
+			mcp.WithString("source",
+				mcp.Description("Source to check; when given, nothing is sent to SAP"),
+			),
+			mcp.WithArray("rules",
+				mcp.Description("Rules to run instead of the default set (e.g. [\"parser_error\", \"obsolete_statement\"])"),
+				mcp.Items(map[string]interface{}{"type": "string"}),
+			),
+			mcp.WithString("abap_version",
+				mcp.Description("ABAP version for the parser (default v816; e.g. v702, v750, Cloud)"),
+			),
+			mcp.WithString("via",
+				mcp.Description("How to read the source from SAP: adt (default) or rfc. rfc cannot read a class"),
+			),
+		), s.handleLintSource)
+	}
+
 	if shouldRegister("GetTypeHierarchy") {
 		s.mcpServer.AddTool(mcp.NewTool("GetTypeHierarchy",
 			mcp.WithDescription("Get the type hierarchy (supertypes or subtypes) for a class/interface"),
