@@ -47,8 +47,9 @@ const (
 	stageSystemInfo = "system_info"
 )
 
-// The causes of not_started. The causes of unknown are in errorCause and
-// VerifyLogin.
+// The causes of not_started. missing_settings is also a setting that is there
+// and cannot be used, such as a system number above 99. The causes of unknown
+// are in errorCause and VerifyLogin.
 const (
 	CauseMissingSettings     = "missing_settings"
 	CauseSettingsMismatch    = "settings_mismatch"
@@ -221,9 +222,6 @@ func errorCause(err error) failure {
 			text = abap.PlainText
 		}
 		message, detail := messageID(abap.MessageClass, abap.MessageNumber, text)
-		if isPasswordRefusal(abap.MessageClass, abap.MessageNumber, text) {
-			detail += ", the password refusal"
-		}
 		return failure{"abap_" + string(abap.Kind), message, detail}
 	}
 	text := err.Error()

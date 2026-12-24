@@ -171,8 +171,9 @@ func TestVerifyLoginPasswordRefusalIsCredentials(t *testing.T) {
 	}
 }
 
-// Any dial failure other than the exact English password refusal or a
-// transport error before the logon gives unknown, and Detail names its cause.
+// Any dial failure other than message 00 152, its exact English text without a
+// number, or a transport error before the logon gives unknown, and Detail names
+// its cause.
 func TestVerifyLoginOtherDialErrorsAreUnknown(t *testing.T) {
 	const refusalText = "Name or password is incorrect (repeat logon)"
 	for _, tc := range []struct {
@@ -225,8 +226,8 @@ func TestVerifyLoginSystemInfoErrorIsUnknown(t *testing.T) {
 	}{
 		{"missing authorization", &rfc.ABAPException{Kind: rfc.KindRuntime, PlainText: "No RFC authorization for TESTUSER"}, "abap_runtime: no number, text of 33 bytes"},
 		{"ABAP message", &rfc.ABAPException{Kind: rfc.KindMessage, MessageClass: "00", MessageNumber: "158"}, "abap_message: 00 158"},
-		{"password refusal by number", &rfc.ABAPException{Kind: rfc.KindMessage, MessageClass: "00", MessageNumber: "152"}, "abap_message: 00 152, the password refusal"},
-		{"password refusal by text", &rfc.ABAPException{Kind: rfc.KindRuntime, PlainText: "Name or password is incorrect (repeat logon)"}, "abap_runtime: no number, text of 44 bytes, the password refusal"},
+		{"password refusal by number", &rfc.ABAPException{Kind: rfc.KindMessage, MessageClass: "00", MessageNumber: "152"}, "abap_message: 00 152"},
+		{"password refusal by text", &rfc.ABAPException{Kind: rfc.KindRuntime, PlainText: "Name or password is incorrect (repeat logon)"}, "abap_runtime: no number, text of 44 bytes"},
 		{"second logon refused", sapMessage("00", "152", ""), "sap_message: 00 152"},
 		{"not authenticated", fmt.Errorf("%w: RFC_SYSTEM_INFO", rfc.ErrNotAuthenticated), "other"},
 		{"transport lost", fmt.Errorf("%w: transport: connection closed", rfc.ErrTransport), "connection_closed"},
