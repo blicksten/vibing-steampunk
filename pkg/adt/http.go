@@ -228,9 +228,9 @@ type RequestOptions struct {
 	// context is retired instead of lingering until the session timeout.
 	ReleaseContext bool
 
-	// noBasicAuthRetry returns a 403 at once unless SAP marks it as a CSRF
-	// failure: the identity preflight, to which any other refusal is the answer.
-	noBasicAuthRetry bool
+	// no403Retry returns a 403 at once unless SAP marks it as a CSRF failure:
+	// the identity preflight, to which any other refusal is the answer.
+	no403Retry bool
 }
 
 // Response wraps an HTTP response with convenience methods.
@@ -386,10 +386,10 @@ func (t *Transport) requestCall(ctx context.Context, path string, opts *RequestO
 	}
 
 	// Handle CSRF token refresh on 403. The identity preflight
-	// (noBasicAuthRetry) retries only a 403 that SAP marks as a CSRF failure:
+	// (no403Retry) retries only a 403 that SAP marks as a CSRF failure:
 	// any other refusal is the answer, and asking again proves nothing.
 	if resp.StatusCode == http.StatusForbidden && isModifyingMethod(opts.Method) &&
-		(!opts.noBasicAuthRetry || strings.EqualFold(resp.Header.Get("X-CSRF-Token"), "Required")) {
+		(!opts.no403Retry || strings.EqualFold(resp.Header.Get("X-CSRF-Token"), "Required")) {
 		// Try to refresh CSRF token and retry once. The refresh has to stay on
 		// the request's own session kind: for a stateful write it lands between
 		// the failed attempt and the retry, and an unmarked probe there retires

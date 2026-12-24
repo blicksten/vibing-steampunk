@@ -76,7 +76,7 @@ const (
 
 // probe GETs u once: a 401 comes straight back, credentials are sent once.
 func (c *Client) gitZipProbe(ctx context.Context, u string) (gitZipProbe, string) {
-	_, err := c.transport.Request(ctx, u, &RequestOptions{Method: http.MethodGet, Accept: "application/*", noBasicAuthRetry: true})
+	_, err := c.transport.Request(ctx, u, &RequestOptions{Method: http.MethodGet, Accept: "application/*"})
 	var apiErr *APIError
 	switch {
 	case err == nil:

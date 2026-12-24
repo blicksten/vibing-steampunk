@@ -430,9 +430,8 @@ var errNoSystemInformation = errors.New("system information resource not availab
 
 func (t *Transport) systemInformation(ctx context.Context) (*Identity, error) {
 	resp, err := t.request(ctx, systemInformationPath, &RequestOptions{
-		Method:           http.MethodGet,
-		Accept:           "application/vnd.sap.adt.core.http.systeminformation.v1+json, application/json",
-		noBasicAuthRetry: true,
+		Method: http.MethodGet,
+		Accept: "application/vnd.sap.adt.core.http.systeminformation.v1+json, application/json",
 	})
 	if err != nil {
 		var apiErr *APIError

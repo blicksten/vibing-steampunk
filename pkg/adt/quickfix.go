@@ -19,8 +19,8 @@ type QuickFixProposal struct {
 	URI         string `xml:"uri,attr" json:"uri"`
 }
 
-// quickFixEvaluation is the response from /quickfixes/evaluation.
-type quickFixEvaluation struct {
+// QuickFixEvaluation is the response from /quickfixes/evaluation.
+type QuickFixEvaluation struct {
 	XMLName xml.Name `xml:"evaluationResults"`
 	Results []struct {
 		Proposal QuickFixProposal `xml:"objectReference"`
@@ -64,7 +64,7 @@ func (c *Client) GetQuickFixProposals(ctx context.Context, objectURI string, sou
 		return nil, fmt.Errorf("quickfix evaluation failed: %w", err)
 	}
 
-	var eval quickFixEvaluation
+	var eval QuickFixEvaluation
 	if err := xml.Unmarshal(resp.Body, &eval); err != nil {
 		return nil, fmt.Errorf("parsing quickfix evaluation: %w", err)
 	}
