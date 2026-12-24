@@ -2,9 +2,11 @@ package adt
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // basicLogon remembers what SAP said to the configured password. The first 401
@@ -17,6 +19,10 @@ import (
 type basicLogon struct {
 	mu      sync.Mutex
 	refused *LogonRefusedError
+
+	// upgradeRefused is set by a 401 on a WebSocket upgrade while an object is
+	// locked: no other WebSocket gets the password until ADT has accepted it.
+	upgradeRefused atomic.Bool
 }
 
 // LogonRefusedError says a request was not sent, because SAP refused the
@@ -79,10 +85,17 @@ func (t *Transport) noteLogon(req *http.Request, resp *http.Response) {
 // proves nothing.
 //
 // While an object is locked nothing is asked, and locked is true: a probe could
-// end the session the lock lives in.
+// end the session the lock lives in. After a 401 on an upgrade in that state the
+// answer is an error until the object is unlocked and ADT can be asked.
 func (t *Transport) provePassword(ctx context.Context) (accepted, locked bool, err error) {
 	if t.locks != nil && t.locks.present() {
-		return false, true, t.basic.refusal()
+		if err := t.basic.refusal(); err != nil {
+			return false, true, err
+		}
+		if t.basic.upgradeRefused.Load() {
+			return false, true, errors.New("an earlier WebSocket upgrade got HTTP 401 while an object was locked, so the password is not sent again; unlock the object and try again")
+		}
+		return false, true, nil
 	}
 	// GET as well: older releases answer the HEAD with 400.
 	for _, method := range []string{http.MethodHead, http.MethodGet} {
@@ -94,6 +107,7 @@ func (t *Transport) provePassword(ctx context.Context) (accepted, locked bool, e
 			return false, false, err
 		}
 		if status < http.StatusBadRequest || status == http.StatusForbidden {
+			t.basic.upgradeRefused.Store(false)
 			return true, false, nil
 		}
 	}

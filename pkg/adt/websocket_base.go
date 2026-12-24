@@ -284,14 +284,15 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 	// upgrade 401 on a password ADT did not accept may be about either, and is
 	// taken for a refused password: stopping a good one costs a restart, going on
 	// with a bad one locks the account. While an object is locked ADT was not
-	// asked, and stopping would leave the object locked, so only this WebSocket
-	// fails.
+	// asked, and stopping would leave the object locked, so only WebSockets are
+	// held back until ADT can be asked.
 	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && !c.hasCookieAuth() {
 		var final error
 		switch refused := c.logon.refusal(); {
 		case refused != nil: // by a request that ran meanwhile
 			final = refused
 		case locked:
+			c.logon.upgradeRefused.Store(true)
 			final = fmt.Errorf("WebSocket upgrade refused (HTTP 401) for %s; not retried with the password while an object is locked. Unlock it and try again: %w", strings.ToUpper(c.user), err)
 		case !accepted:
 			c.logon.note(c.user, resp.StatusCode)

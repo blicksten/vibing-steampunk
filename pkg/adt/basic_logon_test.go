@@ -329,7 +329,21 @@ func TestWebSocketUpgrade401WhileALockIsHeld(t *testing.T) {
 	if n := f.requests.Load(); n != 1 || c.LogonRefused() != nil {
 		t.Errorf("%d requests, refused %v; want the upgrade only, and ADT not stopped", n, c.LogonRefused())
 	}
+	if err := c.NewAMDPWebSocketClient().Connect(context.Background()); err == nil || f.requests.Load() != 1 {
+		t.Errorf("another WebSocket: error = %v, %d requests in all; want it held back", err, f.requests.Load())
+	}
 
+	c.noteLockClosed("handle")
+	f.good.Store("bad")
+	_ = c.NewDebugWebSocketClient().Connect(context.Background()) // ADT accepts the password now
+	c.noteLockOpened("handle")
+	ups := f.upgrades.Load()
+	_ = c.NewDebugWebSocketClient().Connect(context.Background())
+	if f.upgrades.Load() != ups+1 {
+		t.Error("held back although ADT has accepted the password since")
+	}
+
+	f.good.Store("changed")
 	_ = query(c)
 	before := f.requests.Load()
 	if err := c.NewDebugWebSocketClient().Connect(context.Background()); !heldBack(err) || f.requests.Load() != before {
