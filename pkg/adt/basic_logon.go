@@ -2,18 +2,18 @@ package adt
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
 )
 
 // basicLogon remembers what SAP said to the configured password. The first 401
-// is final for the process: every failed logon counts toward locking the
-// account, so nothing that carries the same password is sent after it, not a
-// retry, not a token fetch, not another tool's request. Only a restart clears
-// it. A cookie or SSO session never gets here: there a 401 means the session
-// expired, and it is renewed.
+// is final for the client and every transport that shares its record (see
+// ShareLogon), which in the MCP server is the whole process: every failed logon
+// counts toward locking the account, so nothing that carries the same password
+// is sent after it, not a retry, not a token fetch, not another tool's request.
+// Only a restart clears it. A cookie or SSO session never gets here: there a
+// 401 means the session expired, and it is renewed.
 type basicLogon struct {
 	mu      sync.Mutex
 	refused *LogonRefusedError
@@ -78,26 +78,26 @@ func (t *Transport) noteLogon(req *http.Request, resp *http.Response) {
 // it counts. false without an error means another answer (404, 500), which
 // proves nothing.
 //
-// While a lock is held nothing is asked: the lock proves the logon, and a probe
-// could end the session it lives in.
-func (t *Transport) provePassword(ctx context.Context) (accepted bool, err error) {
+// While an object is locked nothing is asked, and locked is true: a probe could
+// end the session the lock lives in.
+func (t *Transport) provePassword(ctx context.Context) (accepted, locked bool, err error) {
 	if t.locks != nil && t.locks.present() {
-		return true, nil
+		return false, true, t.basic.refusal()
 	}
 	// GET as well: older releases answer the HEAD with 400.
 	for _, method := range []string{http.MethodHead, http.MethodGet} {
 		_, status, _, err := t.probeCSRFToken(ctx, method, false)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if err := t.basic.refusal(); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if status < http.StatusBadRequest || status == http.StatusForbidden {
-			return true, nil
+			return true, false, nil
 		}
 	}
-	return false, nil
+	return false, false, nil
 }
 
 // ShareLogon makes t stop when c's password is refused, and the other way
@@ -116,10 +116,4 @@ func (c *Client) LogonRefused() error {
 		return nil
 	}
 	return c.transport.basic.refusal()
-}
-
-// IsLogonRefused reports whether err is a request held back after a 401.
-func IsLogonRefused(err error) bool {
-	var refused *LogonRefusedError
-	return errors.As(err, &refused)
 }

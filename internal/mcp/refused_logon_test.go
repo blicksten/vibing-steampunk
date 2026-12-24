@@ -3,12 +3,19 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/oisee/vibing-steampunk/pkg/adt"
 )
+
+// heldBack reports whether err is a logon that was not sent after a refusal.
+func heldBack(err error) bool {
+	var refused *adt.LogonRefusedError
+	return errors.As(err, &refused)
+}
 
 // After ADT refused the password, nothing dials the RFC gateway with it: no
 // RFC action, no shared connection and no logon check. Another password may.
@@ -26,7 +33,7 @@ func TestRefusedPasswordIsNotSentOverRFC(t *testing.T) {
 	}
 	for _, op := range []string{"ping", "info"} {
 		params["op"] = op
-		if _, _, err := s.routeRFCAction(context.Background(), "rfc", "", "", params); !adt.IsLogonRefused(err) {
+		if _, _, err := s.routeRFCAction(context.Background(), "rfc", "", "", params); !heldBack(err) {
 			t.Errorf("%s: error = %v, want the refused logon", op, err)
 		}
 	}
@@ -45,7 +52,7 @@ func TestRefusedPasswordIsNotSentOverRFC(t *testing.T) {
 	t.Setenv("VSP_OWN_RFC_PASSWORD", "another")
 	writeOwnEntry(t, sap.URL, "001", port, `, "rfc_user": "RFCUSER"`)
 	params["op"] = "ping"
-	if _, _, err := s.routeRFCAction(context.Background(), "rfc", "", "", params); adt.IsLogonRefused(err) || dials() == 0 {
+	if _, _, err := s.routeRFCAction(context.Background(), "rfc", "", "", params); heldBack(err) || dials() == 0 {
 		t.Errorf("another RFC logon was held back too: %v", err)
 	}
 }

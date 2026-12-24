@@ -78,6 +78,12 @@ func query(c *Client) error {
 	return err
 }
 
+// heldBack reports whether err is a request that was not sent after a 401.
+func heldBack(err error) bool {
+	var refused *LogonRefusedError
+	return errors.As(err, &refused)
+}
+
 // The first 401 is one failed logon. Nothing after it reaches the server: not
 // the same query, not another read, a write, a token fetch, a ping or a second
 // transport of the process.
@@ -114,7 +120,7 @@ func TestRefusedPasswordIsSentOnce(t *testing.T) {
 	} {
 		err := call()
 		var apiErr *APIError
-		if !IsLogonRefused(err) || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		if !heldBack(err) || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s: error = %v, want the remembered 401", name, err)
 			continue
 		}
@@ -214,7 +220,7 @@ func TestRestartWithTheRightPasswordRecovers(t *testing.T) {
 	}
 	f.good.Store("bad")
 	before := f.requests.Load()
-	if err := query(old); !IsLogonRefused(err) || f.requests.Load() != before {
+	if err := query(old); !heldBack(err) || f.requests.Load() != before {
 		t.Errorf("the old process: error %v, %d new requests; want it stopped", err, f.requests.Load()-before)
 	}
 }
@@ -283,7 +289,7 @@ func TestWebSocketUpgrade401AfterADT404(t *testing.T) {
 		t.Errorf("%d upgrades, refused %v; want 1 and remembered", upgrades.Load(), c.LogonRefused())
 	}
 	before := requests.Load()
-	if err := query(c); !IsLogonRefused(err) || requests.Load() != before {
+	if err := query(c); !heldBack(err) || requests.Load() != before {
 		t.Errorf("a query after it: %v, %d new requests", err, requests.Load()-before)
 	}
 }
@@ -306,6 +312,28 @@ func TestWebSocketDoesNotProbeWhileALockIsHeld(t *testing.T) {
 	_ = c.NewDebugWebSocketClient().Connect(context.Background()) // the fake never upgrades
 	if n, up := f.requests.Load(), f.upgrades.Load(); n != 1 || up != 1 {
 		t.Errorf("%d requests, %d upgrades; want the upgrade only", n, up)
+	}
+}
+
+// While an object is locked, a 401 on the upgrade does not send the password a
+// second time, and it does not stop ADT: the object must still be unlocked. A
+// password that ADT refused meanwhile is not sent to the upgrade at all.
+func TestWebSocketUpgrade401WhileALockIsHeld(t *testing.T) {
+	f := newLogonFake(t, "good", 0)
+	c := f.client("bad")
+	c.noteLockOpened("handle")
+	err := c.NewDebugWebSocketClient().Connect(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "while an object is locked") {
+		t.Errorf("error = %v", err)
+	}
+	if n := f.requests.Load(); n != 1 || c.LogonRefused() != nil {
+		t.Errorf("%d requests, refused %v; want the upgrade only, and ADT not stopped", n, c.LogonRefused())
+	}
+
+	_ = query(c)
+	before := f.requests.Load()
+	if err := c.NewDebugWebSocketClient().Connect(context.Background()); !heldBack(err) || f.requests.Load() != before {
+		t.Errorf("after ADT's 401: error = %v, %d new requests; want it held back", err, f.requests.Load()-before)
 	}
 }
 

@@ -67,7 +67,7 @@ type BaseWebSocketClient struct {
 	// provePassword and logon tie this WebSocket to what SAP says to the same
 	// password over ADT (see basicLogon). Nil without an ADT client: the
 	// password is then sent once.
-	provePassword func(ctx context.Context) (accepted bool, err error)
+	provePassword func(ctx context.Context) (accepted, locked bool, err error)
 	logon         *basicLogon
 
 	// transportCmd names the transport command of the ADT client this
@@ -233,10 +233,10 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 	c.mu.RLock()
 	cookieAuth := c.hasCookieAuth()
 	c.mu.RUnlock()
-	accepted := false
+	accepted, locked := false, false
 	if c.provePassword != nil && !cookieAuth {
 		var err error
-		if accepted, err = c.provePassword(ctx); err != nil {
+		if accepted, locked, err = c.provePassword(ctx); err != nil {
 			return fmt.Errorf("WebSocket not opened: %w", err)
 		}
 	}
@@ -281,12 +281,18 @@ func (c *BaseWebSocketClient) Connect(ctx context.Context) error {
 	//
 	// That second attempt sends the password again, so it is made only when ADT
 	// has just accepted the password: then the 401 was about the upgrade. An
-	// upgrade 401 on a password nobody accepted is a refused password.
+	// upgrade 401 on a password ADT did not accept may be about either, and is
+	// taken for a refused password: stopping a good one costs a restart, going on
+	// with a bad one locks the account. While an object is locked ADT was not
+	// asked, and stopping would leave the object locked, so only this WebSocket
+	// fails.
 	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && !c.hasCookieAuth() {
 		var final error
 		switch refused := c.logon.refusal(); {
 		case refused != nil: // by a request that ran meanwhile
 			final = refused
+		case locked:
+			final = fmt.Errorf("WebSocket upgrade refused (HTTP 401) for %s; not retried with the password while an object is locked. Unlock it and try again: %w", strings.ToUpper(c.user), err)
 		case !accepted:
 			c.logon.note(c.user, resp.StatusCode)
 			final = fmt.Errorf("authentication failed (401) on the WebSocket upgrade for %s: check username/password; not retried, because every failed logon counts toward locking the account: %w", strings.ToUpper(c.user), err)
