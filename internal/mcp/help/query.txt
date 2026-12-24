@@ -23,8 +23,9 @@ Outcome of a failed query (SAP query and RunQuery):
 When the ADT call ended in a transport failure or got a 401, the error result
 carries structuredContent next to the unchanged error text:
   {"auth": "refused", "operation": "not_sent", "stage": "connect", "durationMs": 12}
-  auth        "refused" when the server answered 401 during this call;
-              "unknown" otherwise ("confirmed" is defined but never set)
+  auth        "refused" when the server answered 401 during this call, or
+              earlier in this process for the same password (this call is
+              then "not_sent"); "unknown" otherwise ("confirmed" is defined but never set)
   operation   "not_sent" when the request is proven not to have reached the
               server; "unknown" when it may have
   stage       where the transport failure happened: "connect",

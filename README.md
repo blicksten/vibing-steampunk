@@ -2339,7 +2339,8 @@ A pin turns a connection that lands in the wrong place into a clear refusal:
   A cookie or SSO session's user is known only then, so it is checked then.
 - **If SAP refuses the password** (401), vsp does not send it again until it is
   restarted, with or without a pin: not on a retry, a later request, the
-  WebSocket or classic RFC. One wrong password costs one failed logon.
+  WebSocket or classic RFC. One wrong password costs one failed logon, plus one
+  for each request that was already on its way.
 - **After a re-authentication** (SSO refresh, reloaded cookie file), the new
   session is checked again before the work that triggered it is retried.
 - **Classic RFC and the ZADT_VSP WebSocket** follow the same pin. An RFC user
@@ -2347,8 +2348,9 @@ A pin turns a connection that lands in the wrong place into a clear refusal:
   dials the gateway. After RFC logon, `RFC_SYSTEM_INFO` must report the pinned
   SID before any other call. A WebSocket opens only once the pin is confirmed,
   and with the session that was verified. With a password, ADT is asked first
-  whether it is still good. Under a pin, a 401 on the WebSocket upgrade is not
-  retried with the password.
+  whether it is still good, unless an object is locked. If ADT did not confirm
+  it (a 404 or 500), a 401 on the WebSocket upgrade counts as a refused
+  password. Under a pin, that 401 is never retried with the password.
 
 **Threat model:** the pin guards against misconfiguration: the wrong system,
 client or user from flags, the environment or `.vsp.json`, or a
