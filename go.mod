@@ -53,4 +53,4 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/oisee/open-rfc-go => github.com/blicksten/open-rfc-go v0.0.0-20261223114156-b481e5f77ef5
+replace github.com/oisee/open-rfc-go => github.com/blicksten/open-rfc-go v0.0.0-20261224004544-8e6d6a5ddc34

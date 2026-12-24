@@ -140,10 +140,15 @@ func TestVerifyLoginPasswordRefusalFromGateway(t *testing.T) {
 		writeRecord(conn, record)
 		_, _ = io.Copy(io.Discard, conn)
 	})
+	var guarded error
+	p.LogonGuard = func(logon func() error) error { guarded = logon(); return guarded }
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if got := VerifyLogin(ctx, p); got != (VerifyResult{Reason: reasonCredentials}) {
 		t.Errorf("got %+v, want reason %q only", got, reasonCredentials)
+	}
+	if !IsPasswordRefused(guarded) {
+		t.Errorf("the guard saw %v, want the refused password", guarded)
 	}
 }
 

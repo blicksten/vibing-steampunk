@@ -21,7 +21,8 @@ type basicLogon struct {
 	refused *LogonRefusedError
 
 	// upgradeRefused is set by a 401 on a WebSocket upgrade while an object is
-	// locked: no other WebSocket gets the password until ADT has accepted it.
+	// locked: as long as one is, no other WebSocket gets the password. Asking
+	// ADT with no object locked clears it, when ADT accepts the password.
 	upgradeRefused atomic.Bool
 }
 
@@ -130,4 +131,12 @@ func (c *Client) LogonRefused() error {
 		return nil
 	}
 	return c.transport.basic.refusal()
+}
+
+// NoteLogonRefused stops c as a 401 would: classic RFC has just refused the
+// password c is configured with.
+func (c *Client) NoteLogonRefused() {
+	if c != nil && c.transport != nil && c.config.HasBasicAuth() {
+		c.transport.basic.note(c.config.Username, http.StatusUnauthorized)
+	}
 }

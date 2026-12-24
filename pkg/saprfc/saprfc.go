@@ -33,6 +33,10 @@ type Params struct {
 	// and after logon refuses a system whose RFC_SYSTEM_INFO names another
 	// SID. Nil: no check and no extra call.
 	Expect *adt.IdentityPin
+
+	// LogonGuard runs around every logon, the ones the pool makes later
+	// included; see rfc.Destination.LogonGuard. Nil: no guard.
+	LogonGuard func(logon func() error) error `json:"-"`
 }
 
 // Secret is a string that will not print itself. A logon password reaches a log
@@ -205,6 +209,7 @@ func openRFC(ctx context.Context, p Params, timeout time.Duration) (*rfc.Client,
 		User:             p.User,
 		Password:         p.Password.Reveal(),
 		Language:         p.Language,
+		LogonGuard:       p.LogonGuard,
 	})
 }
 

@@ -169,18 +169,27 @@ func unknown(stage string, f failure) VerifyResult {
 }
 
 // classifyLogonError maps a dial error to a result. ErrTransport is raised
-// before any credentials are sent. A message number decides alone; the text
-// counts only when the reply states no number.
+// before any credentials are sent.
 func classifyLogonError(err error) VerifyResult {
-	if errors.Is(err, rfc.ErrTransport) {
+	var held *adt.LogonRefusedError
+	switch {
+	case errors.As(err, &held): // by Params.LogonGuard
+		return NotStarted(StagePrecheck, "") // an earlier refusal has no agreed cause
+	case errors.Is(err, rfc.ErrTransport):
 		return NotStarted(stageConnect, causeConnectFailed)
-	}
-	var refusal *rfc.LogonError
-	if errors.As(err, &refusal) && refusal.UndecodedRule == "" && refusal.UndecodedShape == "" &&
-		isPasswordRefusal(refusal.MessageClass, refusal.MessageNumber, refusal.Text) {
+	case IsPasswordRefused(err):
 		return VerifyResult{Reason: reasonCredentials}
 	}
 	return unknown(stageLogon, errorCause(err))
+}
+
+// IsPasswordRefused reports whether err is SAP's refusal of the user/password
+// pair, and not of a locked user or anything else. A message number decides
+// alone; the text counts, in English, only when the reply states no number.
+func IsPasswordRefused(err error) bool {
+	var refusal *rfc.LogonError
+	return errors.As(err, &refusal) && refusal.UndecodedRule == "" && refusal.UndecodedShape == "" &&
+		isPasswordRefusal(refusal.MessageClass, refusal.MessageNumber, refusal.Text)
 }
 
 func isPasswordRefusal(class, number, text string) bool {

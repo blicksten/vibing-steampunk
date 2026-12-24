@@ -2337,11 +2337,14 @@ A pin turns a connection that lands in the wrong place into a clear refusal:
   transport organizer). If they differ, vsp refuses that request and every
   later one: `connected to B4H.001 as DEVELOPER, expected A4H.001/DEVELOPER`.
   A cookie or SSO session's user is known only then, so it is checked then.
-- **If SAP refuses the password** (401), vsp does not send it again until it is
-  restarted, with or without a pin: not on a retry, a later request, the
-  WebSocket or classic RFC. One wrong password costs one failed logon, plus one
-  for each request that was already on its way, and one for a WebSocket opened
-  while an object is locked.
+- **If SAP refuses the password** (401, or message 00 152 over classic RFC), the
+  server does not send it again until it is restarted, with or without a pin:
+  not on a retry, a later request, the WebSocket or classic RFC. One wrong
+  password costs one failed logon, plus one for each request that was already
+  on its way, and one for a WebSocket opened while an object is locked. Two
+  refusals over RFC are not remembered: of an RFC logon with another user or
+  password (`rfc_user`, `rfc_password`), and of a kernel that states no message
+  number (753) when the logon language is not English.
 - **After a re-authentication** (SSO refresh, reloaded cookie file), the new
   session is checked again before the work that triggered it is retried.
 - **Classic RFC and the ZADT_VSP WebSocket** follow the same pin. An RFC user
